@@ -10,7 +10,7 @@ struct GalleryView: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(store.filteredRecords) { record in
+                ForEach(store.sortedRecords) { record in
                     ModelCard(record: record)
                         .onTapGesture {
                             store.selection = [record.id]

@@ -51,6 +51,16 @@ final class LibraryStore {
     }
     var displayMode: DisplayMode = .table
 
+    /// Active table header sort, shared by the table and gallery views.
+    var sortOrder: [KeyPathComparator<ModelRecord>] = [
+        KeyPathComparator(\ModelRecord.sizeMB, order: .reverse),
+    ]
+
+    /// Filtered + sorted rows — the single source of truth for both views.
+    var sortedRecords: [ModelRecord] {
+        filteredRecords.sorted(using: sortOrder)
+    }
+
     /// How the library list is grouped.
     enum GroupMode: String, CaseIterable, Identifiable {
         case none = "None"

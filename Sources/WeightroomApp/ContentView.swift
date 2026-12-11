@@ -505,7 +505,6 @@ extension SourceKind {
 
 struct LibraryTableView: View {
     @Environment(LibraryStore.self) private var store
-    @State private var sortOrder = [KeyPathComparator(\ModelRecord.sizeMB, order: .reverse)]
     @State private var selection: Set<ModelRecord.ID> = []
 
     var body: some View {
@@ -608,7 +607,7 @@ struct LibraryTableView: View {
     }
 
     private var tableView: some View {
-        Table(sortedRecords, selection: $selection, sortOrder: $sortOrder) {
+        Table(store.sortedRecords, selection: $selection, sortOrder: $store.sortOrder) {
             TableColumn("Name", value: \ModelRecord.displayName) { record in
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
@@ -683,12 +682,6 @@ struct LibraryTableView: View {
             }
             .width(min: 80, ideal: 100)
         }
-    }
-
-    /// Rows with the active header-sort applied. Table only *reports*
-    /// sortOrder — the caller must apply it.
-    private var sortedRecords: [ModelRecord] {
-        store.filteredRecords.sorted(using: sortOrder)
     }
 
     /// Largest attributed size, used for proportional size bars.
