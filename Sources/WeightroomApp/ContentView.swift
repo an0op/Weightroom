@@ -607,7 +607,8 @@ struct LibraryTableView: View {
     }
 
     private var tableView: some View {
-        Table(store.sortedRecords, selection: $selection, sortOrder: $store.sortOrder) {
+        Table(store.sortedRecords, selection: $selection,
+              sortOrder: Binding(get: { store.sortOrder }, set: { store.sortOrder = $0 })) {
             TableColumn("Name", value: \ModelRecord.displayName) { record in
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
