@@ -602,6 +602,31 @@ final class LibraryStore {
         for request in requests { center.add(request) }
     }
 
+    // MARK: Store discovery
+
+    private(set) var discoveredStores: [ModelStoreDiscovery.Candidate] = []
+    private(set) var discoveringStores = false
+    var showDiscoverSheet = false
+
+    /// Sweep the home directory and /Users/Shared for weight-file stores.
+    func discoverStores() async {
+        guard !discoveringStores else { return }
+        discoveringStores = true
+        let covered = folderSources
+        let candidates = await Task.detached(priority: .userInitiated) {
+            ModelStoreDiscovery.candidates(
+                roots: [ModelPaths.home, URL(fileURLWithPath: "/Users/Shared")],
+                excluding: covered
+            )
+        }.value
+        discoveredStores = candidates
+        discoveringStores = false
+    }
+
+    func dismissDiscoveredStore(_ candidate: ModelStoreDiscovery.Candidate) {
+        discoveredStores.removeAll { $0.id == candidate.id }
+    }
+
     // MARK: Quick switcher (⌘K)
 
     var showQuickSwitcher = false

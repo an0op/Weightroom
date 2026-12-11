@@ -150,6 +150,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.showAddModelSheet) {
             AddModelSheet()
         }
+        .sheet(isPresented: $store.showDiscoverSheet) {
+            DiscoverStoresSheet()
+        }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()
         }
@@ -343,6 +346,14 @@ struct SidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Scan a local folder for GGUF / safetensors / MLX weights")
+
+                    Button {
+                        store.showDiscoverSheet = true
+                    } label: {
+                        Label("Discover Stores…", systemImage: "radar")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Sweep the disk for model files in unregistered apps' caches")
                 } header: {
                     Text("Local Folders")
                 }

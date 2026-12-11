@@ -182,8 +182,20 @@ public enum FolderSource {
                 }
             }
 
-            // Standalone GGUF files directly in this directory.
-            for gguf in standaloneGGUFs {
+            // Standalone GGUF files directly in this directory. Split parts
+            // (-00001-of-00002.gguf) group into a single record.
+            let (splits, singles) = FolderSource.groupSplitGGUFs(standaloneGGUFs)
+            for (_, group) in splits where group.expected > 1 {
+                let parts = group.parts.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                guard let record = try? splitGGUFRecord(parts: parts, expected: group.expected)
+                else { continue }
+                records.append(record)
+                for part in parts {
+                    claimedFiles.insert(PathResolution.fullyResolved(part).path)
+                }
+            }
+            let effectiveSingles = singles + splits.filter { $0.value.expected == 1 }.flatMap(\.value.parts)
+            for gguf in effectiveSingles {
                 let resolved = PathResolution.fullyResolved(gguf)
                 if claimedFiles.contains(resolved.path) { continue }
                 if let record = try? ggufRecord(for: gguf) {
@@ -193,6 +205,51 @@ public enum FolderSource {
         }
 
         return records
+    }
+
+    // MARK: Split GGUF grouping
+
+    /// Matches `…-00001-of-00002.gguf` split-part suffixes.
+    static let splitPattern = try! NSRegularExpression(
+        pattern: #"-(\d{5})-of-(\d{5})\.gguf$"#, options: [.caseInsensitive]
+    )
+
+    /// Same suffix without the file extension — for display names.
+    static let splitBasePattern = try! NSRegularExpression(
+        pattern: #"-(\d{5})-of-(\d{5})$"#, options: [.caseInsensitive]
+    )
+
+    struct SplitGroup {
+        /// Number of parts the naming claims the model has.
+        let expected: Int
+        /// Part file URLs found on disk.
+        var parts: [URL]
+    }
+
+    /// Partition GGUF file URLs into split groups (name → parts) and singles.
+    /// Pure function — no disk access — so it is directly testable.
+    static func groupSplitGGUFs(_ files: [URL]) -> (groups: [String: SplitGroup], singles: [URL]) {
+        var groups: [String: SplitGroup] = [:]
+        var singles: [URL] = []
+        for file in files {
+            let name = file.lastPathComponent
+            let range = NSRange(name.startIndex..<name.endIndex, in: name)
+            guard let match = splitPattern.firstMatch(in: name, range: range),
+                  match.numberOfRanges == 3,
+                  let totalRange = Range(match.range(at: 2), in: name),
+                  let expected = Int(name[totalRange]), expected > 1
+            else {
+                singles.append(file)
+                continue
+            }
+            let fullRange = Range(match.range(at: 0), in: name)!
+            let prefix = String(name[name.startIndex..<fullRange.lowerBound])
+            let key = file.deletingLastPathComponent().path + "|" + prefix
+            var group = groups[key] ?? SplitGroup(expected: expected, parts: [])
+            group.parts.append(file)
+            groups[key] = group
+        }
+        return (groups, singles)
     }
 
     public enum FolderError: Error, LocalizedError {
@@ -403,6 +460,88 @@ public enum FolderSource {
             logicalSize: stats.logicalSize,
             allocatedSize: stats.allocatedSize,
             inodeKey: stats.inodeKey
+        )
+    }
+
+    /// One record covering a set of split GGUF parts (`-00001-of-0000N`).
+    /// Complete only when every claimed part is present; otherwise partial
+    /// with the missing part numbers listed.
+    static func splitGGUFRecord(parts: [URL], expected: Int) throws -> ModelRecord {
+        guard let first = parts.first else { throw FolderError.notADirectory(URL(fileURLWithPath: "/")) }
+        let resolvedFirst = PathResolution.fullyResolved(first)
+
+        // Display name: file name without the -0000X-of-0000Y suffix.
+        let baseName = first.deletingPathExtension().lastPathComponent
+        let range = NSRange(baseName.startIndex..<baseName.endIndex, in: baseName)
+        let displayName = splitBasePattern.firstMatch(in: baseName, range: range)
+            .flatMap { match in
+                Range(match.range(at: 0), in: baseName)
+                    .map { String(baseName[baseName.startIndex..<$0.lowerBound]) }
+            } ?? baseName
+
+        var foundIndices = Set<Int>()
+        var totalAllocated: Int64 = 0
+        var latestModified: Date?
+        var files: [FileRef] = []
+        for part in parts {
+            guard let stats = DiskUsage.stats(for: part) else { continue }
+            totalAllocated += stats.allocatedSize
+            if let modified = stats.modifiedAt, modified > (latestModified ?? .distantPast) {
+                latestModified = modified
+            }
+            files.append(fileRef(for: part, stats: stats))
+            // Extract the part index from -00003-of-….
+            let name = part.lastPathComponent
+            let nameRange = NSRange(name.startIndex..<name.endIndex, in: name)
+            if let match = splitPattern.firstMatch(in: name, range: nameRange),
+               let idxRange = Range(match.range(at: 1), in: name),
+               let index = Int(name[idxRange]) {
+                foundIndices.insert(index)
+            }
+        }
+        let missing = (1...expected).filter { !foundIndices.contains($0) }.map {
+            String(format: "part %05d of %05d", $0, expected)
+        }
+        let status: ModelStatus = missing.isEmpty ? .complete : .partial(missing: missing)
+
+        // Header metadata from the first parseable part.
+        var header: GGUFHeader?
+        for part in parts.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let resolved = PathResolution.fullyResolved(part)
+            if GGUFReader.looksLikeGGUF(at: resolved),
+               let parsed = try? GGUFReader.readHeader(at: resolved) {
+                header = parsed
+                break
+            }
+        }
+
+        let quant: Quant?
+        if let fileType = header?.fileType, let label = GGUFFileType.quantLabel(for: fileType) {
+            quant = Quant(label: label)
+        } else {
+            quant = nil
+        }
+
+        return ModelRecord(
+            id: "filegroup:\(displayName)",
+            source: .folder,
+            displayName: displayName,
+            publisher: header?.repoURL.flatMap { URL(string: $0)?.host },
+            format: .gguf,
+            quant: quant,
+            paramCount: header?.tensorParamCount,
+            paramLabel: header?.sizeLabel ?? NameNormalizer.paramLabel(fromName: displayName),
+            architecture: header?.architecture,
+            contextLength: header?.contextLength,
+            baseModelID: header?.repoURL,
+            familyKey: NameNormalizer.familyKey(fromName: header?.name ?? displayName),
+            status: status,
+            files: files,
+            exclusiveBytes: totalAllocated,
+            totalBytes: totalAllocated,
+            rootPath: resolvedFirst.deletingLastPathComponent(),
+            modifiedAt: latestModified,
+            rawMetadata: header?.allKVs ?? [:]
         )
     }
 
