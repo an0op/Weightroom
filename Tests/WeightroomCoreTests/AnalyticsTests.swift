@@ -148,6 +148,47 @@ struct AnalyticsTests {
         #expect(stale.first?.reason.contains("120 days") == true)
     }
 
+    // MARK: Hardware advisor
+
+    @Test func hardwareEstimateAppliesOverhead() {
+        let estimate = HardwareAdvisor.estimateMemory(totalBytes: 1000)
+        #expect(estimate == Int64(1000.0 * HardwareAdvisor.overheadFactor))
+    }
+
+    @Test func hardwareVerdictBoundaries() {
+        let usable: Int64 = 1000
+        #expect(HardwareAdvisor.verdict(estimatedMemory: 100, usableMemory: usable) == .comfortable)
+        #expect(HardwareAdvisor.verdict(estimatedMemory: 500, usableMemory: usable) == .comfortable)
+        #expect(HardwareAdvisor.verdict(estimatedMemory: 501, usableMemory: usable) == .tight)
+        #expect(HardwareAdvisor.verdict(estimatedMemory: 850, usableMemory: usable) == .tight)
+        #expect(HardwareAdvisor.verdict(estimatedMemory: 851, usableMemory: usable) == .willSwap)
+        #expect(HardwareAdvisor.verdict(estimatedMemory: 10, usableMemory: 0) == .willSwap)
+    }
+
+    @Test func hardwareAssessFiltersIncompleteAndSortsWorstFirst() {
+        let now = Date()
+        func record(_ id: String, _ bytes: Int64, status: ModelStatus = .complete) -> ModelRecord {
+            ModelRecord(id: id, source: .hfCache, displayName: id, format: .safetensors,
+                        familyKey: id, status: status, files: [],
+                        exclusiveBytes: bytes, totalBytes: bytes,
+                        rootPath: URL(fileURLWithPath: "/tmp/\(id)"), modifiedAt: now)
+        }
+        let tinyProfile = HardwareProfile(physicalMemory: 1_000)  // 700 usable
+
+        let results = HardwareAdvisor.assess(records: [
+            record("small", 100),
+            record("big", 5000),
+            record("partial", 9000, status: .partial(missing: ["x"])),
+            record("empty", 0, status: .empty),
+        ], profile: tinyProfile)
+
+        // Incomplete/empty records excluded.
+        #expect(results.map(\.recordID) == ["big", "small"])
+        // Worst verdict first.
+        #expect(results[0].verdict == .willSwap)
+        #expect(results[1].verdict == .comfortable)
+    }
+
     // MARK: Library report
 
     @Test func libraryReportContainsRecordsAndEscapes() {

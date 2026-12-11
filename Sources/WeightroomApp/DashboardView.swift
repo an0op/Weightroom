@@ -24,6 +24,7 @@ struct DashboardView: View {
                         timelineCard
                         recommendationsCard
                     }
+                    hardwareCard
                     topModelsCard
                 }
             }
@@ -325,6 +326,90 @@ struct DashboardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+    }
+
+    // MARK: Hardware fitness
+
+    private var hardwareCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Can I Run It?")
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Text("\(SizeFormat.string(store.hardwareProfile.physicalMemory)) RAM · " +
+                     "\(SizeFormat.string(store.hardwareProfile.usableMemory)) budget")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+
+            let fitness = store.modelFitness
+            if fitness.isEmpty {
+                Text("No complete models to assess yet.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                let swapCount = fitness.filter { $0.verdict == .willSwap }.count
+                let tightCount = fitness.filter { $0.verdict == .tight }.count
+                Text(summaryLine(swap: swapCount, tight: tightCount, total: fitness.count))
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+
+                // Two columns of compact rows, worst first.
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
+                          alignment: .leading, spacing: 6) {
+                    ForEach(fitness.prefix(8)) { item in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(verdictColor(item.verdict))
+                                .frame(width: 7, height: 7)
+                            Text(item.displayName)
+                                .font(.caption)
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Text(SizeFormat.string(item.estimatedMemory))
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+
+                if fitness.count > 8 {
+                    Text("…plus \(fitness.count - 8) more in the library")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+
+                Text("Estimate = on-disk weights × 1.15 (KV cache + runtime overhead). " +
+                     "Long contexts use more.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func summaryLine(swap: Int, tight: Int, total: Int) -> String {
+        var parts: [String] = []
+        if swap > 0 { parts.append("\(swap) will swap or compress") }
+        if tight > 0 { parts.append("\(tight) fit tightly") }
+        if parts.isEmpty { return "All \(total) complete models run comfortably on this Mac." }
+        return parts.joined(separator: " · ") + " of \(total) assessed."
+    }
+
+    private func verdictColor(_ verdict: RunVerdict) -> Color {
+        switch verdict {
+        case .comfortable: return Theme.statusComplete
+        case .tight: return Theme.statusPartial
+        case .willSwap: return Theme.statusBroken
+        }
     }
 
     // MARK: Top models

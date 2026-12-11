@@ -1013,6 +1013,9 @@ struct DetailView: View {
                 ) {
                     metaRow("Last Used", days <= 0 ? "today" : "\(days) day\(days == 1 ? "" : "s") ago")
                 }
+                if let fitness = store.fitness(for: record.id) {
+                    metaRow("This Mac", "\(fitness.verdict.label) · ~\(SizeFormat.string(fitness.estimatedMemory)) est.")
+                }
             }
             .font(.callout)
         }

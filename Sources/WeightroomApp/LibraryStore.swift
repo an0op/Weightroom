@@ -281,6 +281,20 @@ final class LibraryStore {
                                 staleDays: Self.staleDaysThreshold)
     }
 
+    // MARK: Hardware fitness
+
+    /// Machine memory profile (sampled at launch).
+    let hardwareProfile = HardwareProfile.current()
+
+    /// Complete models ranked by whether they fit this Mac's memory.
+    var modelFitness: [ModelFitness] {
+        HardwareAdvisor.assess(records: records, profile: hardwareProfile)
+    }
+
+    func fitness(for recordID: String) -> ModelFitness? {
+        modelFitness.first { $0.recordID == recordID }
+    }
+
     func retireRecord(_ id: String) {
         guard let record = records.first(where: { $0.id == id }) else { return }
         beginRemoval(of: record)
