@@ -18,6 +18,10 @@ struct WR {
             readGGUF(args: args)
         case "repo":
             await readRepo(args: args)
+        case "folder":
+            await scanFolder(args: args)
+        case "folders":
+            await manageFolders(args: Array(args.dropFirst()))
         default:
             FileHandle.standardError.write("wr: unknown command '\(command)'\n".data(using: .utf8)!)
             usage()
@@ -30,10 +34,14 @@ struct WR {
         wr — Weightroom CLI (development harness)
 
         Usage:
-          wr scan [--json]     Scan model sources and print inventory
-          wr gguf <path>       Parse and print a GGUF header
-          wr repo <path>       Scan a single HF cache repo folder
-          wr version           Print version
+          wr scan [--json]         Scan model sources and print inventory
+          wr gguf <path>           Parse and print a GGUF header
+          wr repo <path>           Scan a single HF cache repo folder
+          wr folder <path>         Scan a local folder for models
+          wr folders               List registered folder sources
+          wr folders add <path>    Register a folder source
+          wr folders remove <path> Unregister a folder source
+          wr version               Print version
         """)
     }
 
@@ -59,6 +67,13 @@ struct WR {
             xetOrphans = HFCacheSource.xetOrphans(hubRoot: hf.hubRoot, referencedPaths: referenced)
         } catch {
             reportError("hf scan", error)
+        }
+        for entry in FolderSourceRegistry.load().entries {
+            do {
+                records += try FolderSource.scan(folder: entry.path)
+            } catch {
+                reportError("folder scan (\(entry.path.path))", error)
+            }
         }
         records.sort { ($0.source.rawValue, $0.displayName) < ($1.source.rawValue, $1.displayName) }
 
@@ -133,6 +148,53 @@ struct WR {
 
     static func reportError(_ context: String, _ error: any Error) {
         FileHandle.standardError.write("\(context) failed: \(error)\n".data(using: .utf8)!)
+    }
+
+    // MARK: - folder
+
+    static func scanFolder(args: [String]) async {
+        guard let path = args.dropFirst().first else {
+            FileHandle.standardError.write("wr folder: missing path\n".data(using: .utf8)!)
+            exit(2)
+        }
+        do {
+            let records = try FolderSource.scan(folder: URL(fileURLWithPath: path))
+            printTable(records)
+            let total = records.reduce(Int64(0)) { $0 + $1.totalBytes }
+            print("\nFolder total: \(byteString(total)) across \(records.count) records")
+        } catch {
+            reportError("folder scan", error)
+            exit(1)
+        }
+    }
+
+    // MARK: - folders
+
+    static func manageFolders(args: [String]) async {
+        var registry = FolderSourceRegistry.load()
+        switch args.first {
+        case "add":
+            guard let path = args.dropFirst().first else {
+                FileHandle.standardError.write("wr folders add: missing path\n".data(using: .utf8)!)
+                exit(2)
+            }
+            registry.add(path: URL(fileURLWithPath: path))
+            print("Added. Registered folders: \(registry.entries.count)")
+        case "remove":
+            guard let path = args.dropFirst().first else {
+                FileHandle.standardError.write("wr folders remove: missing path\n".data(using: .utf8)!)
+                exit(2)
+            }
+            registry.remove(path: URL(fileURLWithPath: path))
+            print("Removed. Registered folders: \(registry.entries.count)")
+        default:
+            if registry.entries.isEmpty {
+                print("No folder sources registered.")
+            }
+            for entry in registry.entries {
+                print(entry.path.path)
+            }
+        }
     }
 
     // MARK: - gguf

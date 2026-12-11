@@ -236,3 +236,22 @@ import Foundation
     #expect(pruned.tags(for: "hf:org/repo").isEmpty)
     #expect(UserMetadata.load(from: storeFile).favorites.isEmpty)
 }
+@Test func folderRegistryTrailingSlashTolerance() throws {
+    let temp = try makeTempDir("fsslash")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let storeFile = temp.appendingPathComponent("folder-sources.json")
+
+    let dir = try makeTempDir("fsslash-dir")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    var registry = FolderSourceRegistry(storeURL: storeFile)
+    registry.add(path: dir)
+    // Removing with a trailing slash must still match the stored entry.
+    registry.remove(path: URL(fileURLWithPath: dir.path + "/"))
+    #expect(registry.entries.isEmpty)
+
+    // Re-adding with either slash spelling is deduplicated.
+    registry.add(path: dir)
+    registry.add(path: URL(fileURLWithPath: dir.path + "/"))
+    #expect(registry.entries.count == 1)
+}

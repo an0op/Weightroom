@@ -59,16 +59,25 @@ public struct FolderSourceRegistry: Codable, Sendable {
     }
 
     public mutating func add(path: URL) {
-        let resolved = PathResolution.fullyResolved(path)
-        guard !entries.contains(where: { $0.path == resolved }) else { return }
-        entries.append(Entry(path: resolved))
+        let resolved = Self.key(for: path)
+        guard !entries.contains(where: { Self.key(for: $0.path) == resolved }) else { return }
+        // Store a canonical (trailing-slash-free) URL.
+        entries.append(Entry(path: URL(fileURLWithPath: resolved)))
         save()
     }
 
     public mutating func remove(path: URL) {
-        let resolved = PathResolution.fullyResolved(path)
-        entries.removeAll { $0.path == resolved }
-        save()
+        let resolved = Self.key(for: path)
+        let before = entries.count
+        entries.removeAll { Self.key(for: $0.path) == resolved }
+        if entries.count != before { save() }
+    }
+
+    /// Canonical comparison key: real path, no trailing slash, no file scheme
+    /// quirks. Trailing slashes must not defeat add/remove matching.
+    static func key(for url: URL) -> String {
+        let resolved = PathResolution.fullyResolved(url)
+        return URL(fileURLWithPath: resolved.path).path
     }
 }
 
@@ -293,7 +302,16 @@ public enum FolderSource {
         // transformers if .safetensors with typical transformers keys.
         let hasConfigJSON = fm.fileExists(atPath: dir.appendingPathComponent("config.json").path)
         let allNPZ = weightFiles.allSatisfy { $0.pathExtension.lowercased() == "npz" }
-        let format: ModelFormat = allNPZ ? .mlx : .safetensors
+        // Safetensors MLX exports (e.g. loop_adapter_mlx.safetensors) carry no
+        // transformers config.json; the folder/file name is the tell.
+        let mlxNamed = dirName.lowercased().contains("mlx")
+            || weightFiles.contains { $0.lastPathComponent.lowercased().contains("mlx") }
+        let format: ModelFormat
+        if allNPZ || (mlxNamed && !hasConfigJSON) {
+            format = .mlx
+        } else {
+            format = .safetensors
+        }
 
         // Parse the first readable shard for metadata.
         var paramCount: Int64?
