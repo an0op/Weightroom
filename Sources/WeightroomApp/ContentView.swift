@@ -608,7 +608,7 @@ struct LibraryTableView: View {
     }
 
     private var tableView: some View {
-        Table(store.filteredRecords, selection: $selection, sortOrder: $sortOrder) {
+        Table(sortedRecords, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Name", value: \ModelRecord.displayName) { record in
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
@@ -683,6 +683,12 @@ struct LibraryTableView: View {
             }
             .width(min: 80, ideal: 100)
         }
+    }
+
+    /// Rows with the active header-sort applied. Table only *reports*
+    /// sortOrder — the caller must apply it.
+    private var sortedRecords: [ModelRecord] {
+        store.filteredRecords.sorted(using: sortOrder)
     }
 
     /// Largest attributed size, used for proportional size bars.
