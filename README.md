@@ -4,7 +4,7 @@
 
 See every model you have — Ollama, Hugging Face cache, and local folders — with accurate disk accounting, and download, organize, and clean them up from one place.
 
-![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-42%20passing-brightgreen)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-52%20passing-brightgreen)
 
 ## Features
 
@@ -50,7 +50,7 @@ Sources/
   WeightroomApp/    SwiftUI UI — dashboard, library, sheets, menu bar.
   wr/               CLI dev harness (scan/verify against du).
 Tests/
-  WeightroomCoreTests/  42 tests.
+  WeightroomCoreTests/  52 tests.
 scripts/
   bundle.sh         Builds and assembles build/Weightroom.app.
   make-icon.swift   Generates the app icon programmatically.
@@ -64,7 +64,7 @@ scripts/
 
 ```sh
 swift build                  # debug build
-swift test                   # 42 tests
+swift test                   # 52 tests
 scripts/bundle.sh release    # → build/Weightroom.app (ad-hoc signed)
 open build/Weightroom.app
 ```
