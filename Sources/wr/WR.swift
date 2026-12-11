@@ -14,6 +14,8 @@ struct WR {
             print(WeightroomCore.version)
         case "scan":
             await runScan(json: args.contains("--json"))
+        case "duplicates":
+            await runDuplicates(json: args.contains("--json"))
         case "gguf":
             readGGUF(args: args)
         case "repo":
@@ -35,6 +37,7 @@ struct WR {
 
         Usage:
           wr scan [--json]         Scan model sources and print inventory
+          wr duplicates [--json]   Find byte-identical files across sources
           wr gguf <path>           Parse and print a GGUF header
           wr repo <path>           Scan a single HF cache repo folder
           wr folder <path>         Scan a local folder for models
@@ -47,7 +50,8 @@ struct WR {
 
     // MARK: - scan
 
-    static func runScan(json: Bool) async {
+    /// Scans every source. Shared by `scan` and `duplicates`.
+    static func scanAll() async -> (records: [ModelRecord], xetOrphans: HFCacheSource.XetOrphanReport?) {
         let ollama = OllamaSource()
         let hf = HFCacheSource()
         async let ollamaTask = ollama.scan()
@@ -76,6 +80,11 @@ struct WR {
             }
         }
         records.sort { ($0.source.rawValue, $0.displayName) < ($1.source.rawValue, $1.displayName) }
+        return (records, xetOrphans)
+    }
+
+    static func runScan(json: Bool) async {
+        let (records, xetOrphans) = await scanAll()
 
         if json {
             let encoder = JSONEncoder()
@@ -89,6 +98,38 @@ struct WR {
 
         printTable(records)
         printTotals(records, xetOrphans: xetOrphans)
+    }
+
+    // MARK: - duplicates
+
+    static func runDuplicates(json: Bool) async {
+        let (records, _) = await scanAll()
+        let groups = await DuplicatesFinder.findDuplicates(in: records) { done, total in
+            guard total > 0, !json else { return }
+            FileHandle.standardError.write(Data("\r  hashing \(done)/\(total) same-size candidates…".utf8))
+        }
+
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(groups) {
+                print(String(data: data, encoding: .utf8) ?? "[]")
+            }
+            return
+        }
+
+        FileHandle.standardError.write(Data("\n".utf8))
+        let wasted = groups.reduce(Int64(0)) { $0 + $1.wastedBytes }
+        print("DUPLICATES — \(groups.count) group(s), \(byteString(wasted)) wasted (\(records.count) models scanned)")
+        print(String(repeating: "-", count: 78))
+        for (index, group) in groups.enumerated() {
+            print("[\(index + 1)] \(byteString(group.logicalBytes)) each ×\(group.instances.count)   wasted \(byteString(group.wastedBytes))   \(group.hash.prefix(16))…")
+            for (position, instance) in group.instances.enumerated() {
+                let marker = position == 0 ? "KEEP" : "dup "
+                print("    \(marker) [\(instance.source.rawValue)] \(instance.path.path)")
+            }
+            print("")
+        }
     }
 
     static func printTable(_ records: [ModelRecord]) {
