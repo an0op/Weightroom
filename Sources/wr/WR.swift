@@ -1,0 +1,198 @@
+import Foundation
+import WeightroomCore
+
+@main
+struct WR {
+    static func main() async {
+        let args = Array(CommandLine.arguments.dropFirst())
+        guard let command = args.first else {
+            usage()
+            return
+        }
+        switch command {
+        case "version":
+            print(WeightroomCore.version)
+        case "scan":
+            await runScan(json: args.contains("--json"))
+        case "gguf":
+            readGGUF(args: args)
+        case "repo":
+            await readRepo(args: args)
+        default:
+            FileHandle.standardError.write("wr: unknown command '\(command)'\n".data(using: .utf8)!)
+            usage()
+            exit(2)
+        }
+    }
+
+    static func usage() {
+        print("""
+        wr — Weightroom CLI (development harness)
+
+        Usage:
+          wr scan [--json]     Scan model sources and print inventory
+          wr gguf <path>       Parse and print a GGUF header
+          wr repo <path>       Scan a single HF cache repo folder
+          wr version           Print version
+        """)
+    }
+
+    // MARK: - scan
+
+    static func runScan(json: Bool) async {
+        let ollama = OllamaSource()
+        let hf = HFCacheSource()
+        async let ollamaTask = ollama.scan()
+        async let hfTask = hf.scan()
+
+        var records: [ModelRecord] = []
+        var xetOrphans: HFCacheSource.XetOrphanReport?
+        do {
+            records += try await ollamaTask
+        } catch {
+            reportError("ollama scan", error)
+        }
+        do {
+            let hfRecords = try await hfTask
+            records += hfRecords
+            let referenced = Set(hfRecords.flatMap { $0.files.map { $0.path.path } })
+            xetOrphans = HFCacheSource.xetOrphans(hubRoot: hf.hubRoot, referencedPaths: referenced)
+        } catch {
+            reportError("hf scan", error)
+        }
+        records.sort { ($0.source.rawValue, $0.displayName) < ($1.source.rawValue, $1.displayName) }
+
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(records) {
+                print(String(data: data, encoding: .utf8) ?? "[]")
+            }
+            return
+        }
+
+        printTable(records)
+        printTotals(records, xetOrphans: xetOrphans)
+    }
+
+    static func printTable(_ records: [ModelRecord]) {
+        func pad(_ s: String, _ width: Int) -> String {
+            s.count > width ? String(s.prefix(width)) : s + String(repeating: " ", count: width - s.count)
+        }
+        let header = pad("SOURCE", 8) + pad("NAME", 52) + pad("FORMAT", 14) + pad("QUANT", 14) + pad("SIZE", 10) + "STATUS"
+        print(header)
+        print(String(repeating: "-", count: header.count))
+        for record in records {
+            let name = record.displayName.count > 50
+                ? String(record.displayName.prefix(47)) + "..."
+                : record.displayName
+            print(pad(record.source.rawValue, 8)
+                + pad(name, 52)
+                + pad(record.format.label, 14)
+                + pad(record.quant?.label ?? "-", 14)
+                + pad(byteString(record.totalBytes), 10)
+                + statusString(record.status))
+        }
+    }
+
+    static func printTotals(_ records: [ModelRecord], xetOrphans: HFCacheSource.XetOrphanReport?) {
+        let total = records.reduce(Int64(0)) { $0 + $1.totalBytes }
+        let exclusive = records.reduce(Int64(0)) { $0 + $1.exclusiveBytes }
+        let complete = records.filter { $0.status.isComplete }.count
+        let partial = records.filter { if case .partial = $0.status { true } else { false } }.count
+        let broken = records.filter { if case .broken = $0.status { true } else { false } }.count
+        let empty = records.filter { if case .empty = $0.status { true } else { false } }.count
+
+        print("")
+        print("Models: \(records.count)  (complete: \(complete), partial: \(partial), broken: \(broken), empty: \(empty))")
+        print("Attributed storage: \(byteString(total))  |  exclusive (freed if all removed): \(byteString(exclusive))")
+        if let orphans = xetOrphans, orphans.fileCount > 0 {
+            print("Xet store orphans: \(orphans.fileCount) files, \(byteString(orphans.totalBytes)) not referenced by any repo (reclaimable)")
+        }
+        if let free = DiskUsage.volumeFreeBytes(for: ModelPaths.home) {
+            print("Volume free space: \(byteString(free))")
+        }
+    }
+
+    static func statusString(_ status: ModelStatus) -> String {
+        switch status {
+        case .complete: return "complete"
+        case .partial(let missing): return "partial (\(missing.count) missing)"
+        case .broken(let reason): return "broken: \(reason)"
+        case .empty: return "empty"
+        }
+    }
+
+    static func byteString(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowsNonnumericFormatting = false
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    static func reportError(_ context: String, _ error: any Error) {
+        FileHandle.standardError.write("\(context) failed: \(error)\n".data(using: .utf8)!)
+    }
+
+    // MARK: - gguf
+
+    static func readGGUF(args: [String]) {
+        guard let path = args.dropFirst().first else {
+            FileHandle.standardError.write("wr gguf: missing path\n".data(using: .utf8)!)
+            exit(2)
+        }
+        do {
+            let header = try GGUFReader.readHeader(at: URL(fileURLWithPath: path))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let payload: [String: Any] = [
+                "version": header.version,
+                "tensorCount": header.tensorCount,
+                "kvCount": header.kvCount,
+                "name": header.name ?? "",
+                "architecture": header.architecture ?? "",
+                "sizeLabel": header.sizeLabel ?? "",
+                "fileType": header.fileType.map { Int($0) } ?? -1,
+                "quantLabel": header.fileType.flatMap { GGUFFileType.quantLabel(for: $0) } ?? "",
+                "contextLength": header.contextLength ?? -1,
+                "repoURL": header.repoURL ?? "",
+                "tensorParamCount": header.tensorParamCount ?? -1,
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+            print(String(data: data, encoding: .utf8) ?? "{}")
+        } catch {
+            FileHandle.standardError.write("wr gguf: \(error)\n".data(using: .utf8)!)
+            exit(1)
+        }
+    }
+
+    // MARK: - repo
+
+    static func readRepo(args: [String]) async {
+        guard let path = args.dropFirst().first else {
+            FileHandle.standardError.write("wr repo: missing path\n".data(using: .utf8)!)
+            exit(2)
+        }
+        do {
+            // Scan the parent hub folder filtered to this repo.
+            let repoURL = URL(fileURLWithPath: path)
+            let hub = repoURL.deletingLastPathComponent()
+            let source = HFCacheSource(hubRoot: hub)
+            let all = try await source.scan()
+            let name = repoURL.lastPathComponent
+            let filtered = all.filter { record in
+                record.id.contains("#") ? record.id.contains(name) : record.id.hasSuffix(name) || record.rootPath.path.contains(name)
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(filtered) {
+                print(String(data: data, encoding: .utf8) ?? "[]")
+            }
+        } catch {
+            reportError("repo scan", error)
+            exit(1)
+        }
+    }
+}

@@ -1,0 +1,14 @@
+# SwiftPM
+.build/
+.swiftpm/
+*.xcodeproj
+DerivedData/
+
+# App bundle output
+build/
+
+# macOS
+.DS_Store
+
+# State / caches (never commit user data)
+*.scan-cache.json

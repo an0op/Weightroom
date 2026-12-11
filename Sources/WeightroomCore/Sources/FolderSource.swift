@@ -1,0 +1,413 @@
+import Foundation
+
+/// User-registered folders to scan for locally stored models.
+/// Persisted as JSON in Application Support so added folders survive relaunch.
+public struct FolderSourceRegistry: Codable, Sendable {
+
+    public struct Entry: Codable, Sendable, Hashable {
+        public var path: URL
+        public var addedAt: Date
+        public init(path: URL, addedAt: Date = Date()) {
+            self.path = path
+            self.addedAt = addedAt
+        }
+    }
+
+    /// Where this registry persists. Defaults to the app-support location;
+    /// tests inject an explicit URL so they never share global state.
+    public var storeURL: URL = FolderSourceRegistry.defaultStoreURL
+
+    public var entries: [Entry] = []
+
+    /// Only `entries` is persisted; `storeURL` is runtime configuration.
+    private enum CodingKeys: String, CodingKey { case entries }
+
+    public static var defaultStoreURL: URL {
+        ModelPaths.appSupport.appendingPathComponent("folder-sources.json")
+    }
+
+    public init(entries: [Entry] = [], storeURL: URL = FolderSourceRegistry.defaultStoreURL) {
+        self.entries = entries
+        self.storeURL = storeURL
+    }
+
+    /// Load from an explicit location (used by tests to avoid global state).
+    public static func load(from url: URL) -> FolderSourceRegistry {
+        guard let data = try? Data(contentsOf: url),
+              var registry = try? JSONDecoder().decode(FolderSourceRegistry.self, from: data)
+        else { return FolderSourceRegistry(storeURL: url) }
+        registry.storeURL = url
+        return registry
+    }
+
+    public static func load() -> FolderSourceRegistry {
+        load(from: defaultStoreURL)
+    }
+
+    /// Save to an explicit location (used by tests to avoid global state).
+    public func save(to url: URL) {
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        if let data = try? JSONEncoder().encode(self) {
+            try? data.write(to: url)
+        }
+    }
+
+    public func save() {
+        save(to: storeURL)
+    }
+
+    public mutating func add(path: URL) {
+        let resolved = PathResolution.fullyResolved(path)
+        guard !entries.contains(where: { $0.path == resolved }) else { return }
+        entries.append(Entry(path: resolved))
+        save()
+    }
+
+    public mutating func remove(path: URL) {
+        let resolved = PathResolution.fullyResolved(path)
+        entries.removeAll { $0.path == resolved }
+        save()
+    }
+}
+
+/// Scans user-chosen folders for model weight files.
+///
+/// Discovery rules:
+/// - `*.gguf` files become one record each (id `file:<path>`).
+/// - A directory containing `*.safetensors` or `*.npz` (with or without
+///   `config.json`) becomes one record for the whole directory
+///   (id `dir:<path>`), covering both transformers and MLX layouts.
+/// - Folders inside the Ollama or HF cache roots are skipped — those sources
+///   already account for them, and double-counting would corrupt size stats.
+public enum FolderSource {
+
+    /// Maximum directory depth to search below a registered folder.
+    static let maxDepth = 6
+
+    /// Weight-file extensions we recognize.
+    static let weightExtensions: Set<String> = ["gguf", "safetensors", "npz"]
+
+    public static func scan(folder root: URL) throws -> [ModelRecord] {
+        var rootResolved = PathResolution.fullyResolved(root)
+        // Normalize for comparison against covered roots.
+        rootResolved = URL(fileURLWithPath: rootResolved.path)
+
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: rootResolved.path, isDirectory: &isDir), isDir.boolValue else {
+            throw FolderError.notADirectory(rootResolved)
+        }
+
+        // Refuse to scan inside caches already owned by other sources.
+        for covered in [ModelPaths.ollamaModelsRoot, ModelPaths.hfHubRoot] {
+            let coveredPath = URL(fileURLWithPath: PathResolution.fullyResolved(covered).path).path
+            if rootResolved.path == coveredPath
+                || rootResolved.path.hasPrefix(coveredPath + "/") {
+                throw FolderError.coveredByOtherSource(rootResolved)
+            }
+        }
+
+        var records: [ModelRecord] = []
+
+        // Walk with explicit depth control.
+        var frontier: [(url: URL, depth: Int)] = [(rootResolved, 0)]
+        var modelDirectories: Set<String> = [] // resolved dirs already claimed as a record
+        var claimedFiles: Set<String> = []     // files inside claimed dirs
+
+        while !frontier.isEmpty {
+            let (dir, depth) = frontier.removeLast()
+            guard let contents = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            var childModelDirs: [URL] = []
+            var standaloneGGUFs: [URL] = []
+
+            for item in contents {
+                let isDirectory = (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+
+                if isDirectory {
+                    let resolvedDir = PathResolution.fullyResolved(item)
+                    let dirKey = URL(fileURLWithPath: resolvedDir.path).path
+                    // Don't re-enter an ancestor already claimed as a model dir.
+                    if modelDirectories.contains(where: { dirKey == $0 || dirKey.hasPrefix($0 + "/") }) {
+                        continue
+                    }
+                    if containsShardWeights(in: resolvedDir) {
+                        childModelDirs.append(item)
+                    } else if depth < maxDepth {
+                        frontier.append((item, depth + 1))
+                    }
+                } else {
+                    let ext = item.pathExtension.lowercased()
+                    guard weightExtensions.contains(ext) else { continue }
+                    if ext == "gguf" {
+                        standaloneGGUFs.append(item)
+                    }
+                    // safetensors/npz files are only claimed via their directory.
+                }
+            }
+
+            // Claim weight-bearing directories as whole-model records.
+            for modelDir in childModelDirs {
+                let resolvedDir = PathResolution.fullyResolved(modelDir)
+                let dirKey = URL(fileURLWithPath: resolvedDir.path).path
+                modelDirectories.insert(dirKey)
+                if let record = try? directoryRecord(for: resolvedDir) {
+                    records.append(record)
+                }
+                // Mark contained files claimed so stray .gguf siblings aren't
+                // double-listed.
+                if let enumerator = fm.enumerator(
+                    at: modelDir,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for case let fileURL as URL in enumerator {
+                        claimedFiles.insert(PathResolution.fullyResolved(fileURL).path)
+                    }
+                }
+            }
+
+            // Standalone GGUF files directly in this directory.
+            for gguf in standaloneGGUFs {
+                let resolved = PathResolution.fullyResolved(gguf)
+                if claimedFiles.contains(resolved.path) { continue }
+                if let record = try? ggufRecord(for: gguf) {
+                    records.append(record)
+                }
+            }
+        }
+
+        return records
+    }
+
+    public enum FolderError: Error, LocalizedError {
+        case notADirectory(URL)
+        case coveredByOtherSource(URL)
+
+        public var errorDescription: String? {
+            switch self {
+            case .notADirectory(let url):
+                return "\(url.path) is not a folder."
+            case .coveredByOtherSource(let url):
+                return "\(url.path) is already covered by the Ollama or Hugging Face source."
+            }
+        }
+    }
+
+    // MARK: Detection helpers
+
+    /// True when the directory directly contains safetensors/npz shards
+    /// (the signature of a single multi-file model). GGUF-only directories
+    /// are NOT claimed — each GGUF becomes its own record.
+    static func containsShardWeights(in dir: URL) -> Bool {
+        let fm = FileManager.default
+        guard let contents = try? fm.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+        ) else { return false }
+        for item in contents {
+            let isDirectory = (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            if !isDirectory {
+                let ext = item.pathExtension.lowercased()
+                if ext == "safetensors" || ext == "npz" { return true }
+            }
+        }
+        return false
+    }
+
+    // MARK: Record builders
+
+    static func ggufRecord(for url: URL) throws -> ModelRecord {
+        let resolved = PathResolution.fullyResolved(url)
+        guard let stats = DiskUsage.stats(for: resolved) else {
+            throw FolderError.notADirectory(resolved)
+        }
+        let fileName = resolved.deletingPathExtension().lastPathComponent
+        var header: GGUFHeader?
+        if GGUFReader.looksLikeGGUF(at: resolved) {
+            header = try? GGUFReader.readHeader(at: resolved)
+        } else {
+            throw FolderError.notADirectory(resolved) // not really a GGUF
+        }
+
+        let quant: Quant?
+        if let fileType = header?.fileType, let label = GGUFFileType.quantLabel(for: fileType) {
+            quant = Quant(label: label)
+        } else {
+            quant = nil
+        }
+
+        let paramLabel = header?.sizeLabel ?? NameNormalizer.paramLabel(fromName: fileName)
+
+        return ModelRecord(
+            id: "file:\(resolved.path)",
+            source: .folder,
+            displayName: fileName,
+            publisher: header?.repoURL.flatMap { URL(string: $0)?.host },
+            format: .gguf,
+            quant: quant,
+            paramCount: header?.tensorParamCount,
+            paramLabel: paramLabel,
+            architecture: header?.architecture,
+            contextLength: header?.contextLength,
+            baseModelID: header?.repoURL,
+            familyKey: NameNormalizer.familyKey(fromName: header?.name ?? fileName),
+            status: .complete,
+            files: [fileRef(for: resolved, stats: stats)],
+            exclusiveBytes: stats.allocatedSize,
+            totalBytes: stats.allocatedSize,
+            rootPath: resolved,
+            modifiedAt: stats.modifiedAt,
+            rawMetadata: header?.allKVs ?? [:]
+        )
+    }
+
+    static func directoryRecord(for dir: URL) throws -> ModelRecord {
+        let fm = FileManager.default
+        let dirName = dir.lastPathComponent
+
+        var weightFiles: [URL] = []
+        if let enumerator = fm.enumerator(
+            at: dir,
+            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let fileURL as URL in enumerator {
+                let ext = fileURL.pathExtension.lowercased()
+                guard weightExtensions.contains(ext) else { continue }
+                let values = try? fileURL.resourceValues(
+                    forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .contentModificationDateKey]
+                )
+                guard values?.isRegularFile == true else { continue }
+                weightFiles.append(fileURL)
+            }
+        }
+        guard !weightFiles.isEmpty else { throw FolderError.notADirectory(dir) }
+
+        // Determine format: MLX if config.json says so or only .npz files;
+        // transformers if .safetensors with typical transformers keys.
+        let hasConfigJSON = fm.fileExists(atPath: dir.appendingPathComponent("config.json").path)
+        let allNPZ = weightFiles.allSatisfy { $0.pathExtension.lowercased() == "npz" }
+        let format: ModelFormat = allNPZ ? .mlx : .safetensors
+
+        // Parse the first readable shard for metadata.
+        var paramCount: Int64?
+        var dominantDType: String?
+        var metadata: [String: String] = [:]
+        var firstShardError: Error?
+        var sawShard = false
+        for file in weightFiles where file.pathExtension.lowercased() == "safetensors" {
+            sawShard = true
+            do {
+                let info = try SafetensorsHeader.read(at: file)
+                paramCount = info.paramCount
+                metadata = info.metadata
+                dominantDType = info.dtypes.max { $0.value < $1.value }?.key
+                firstShardError = nil // a later shard parsed fine
+                break
+            } catch {
+                firstShardError = error
+            }
+        }
+
+        // config.json metadata (transformers and MLX layouts). Shard
+        // metadata wins on key collisions; config fills the gaps.
+        if hasConfigJSON,
+           let data = try? Data(contentsOf: dir.appendingPathComponent("config.json")),
+           let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let configMeta = object.compactMapValues { $0 as? String }
+            for (key, value) in configMeta where metadata[key] == nil {
+                metadata[key] = value
+            }
+        }
+
+        var totalAllocated: Int64 = 0
+        var latestModified: Date?
+        var files: [FileRef] = []
+        for file in weightFiles {
+            guard let stats = DiskUsage.stats(for: file) else { continue }
+            totalAllocated += stats.allocatedSize
+            if let modified = stats.modifiedAt, modified > (latestModified ?? .distantPast) {
+                latestModified = modified
+            }
+            files.append(fileRef(for: file, stats: stats))
+        }
+
+        // Status: complete when at least one shard parsed (or MLX npz present).
+        let status: ModelStatus
+        if format == .mlx || sawShard == false || firstShardError == nil {
+            status = .complete
+        } else {
+            status = .broken(reason: "Weight header unreadable: \(firstShardError?.localizedDescription ?? "unknown")")
+        }
+
+        // Quant hint from dtype, folder name, or config.
+        let quant = quantHint(
+            dominantDType: dominantDType,
+            folderName: dirName,
+            metadata: metadata,
+            format: format
+        )
+
+        let paramLabel = metadata["size_label"]
+            ?? NameNormalizer.paramLabel(fromName: dirName)
+
+        return ModelRecord(
+            id: "dir:\(dir.path)",
+            source: .folder,
+            displayName: dirName,
+            publisher: nil,
+            format: format,
+            quant: quant,
+            paramCount: paramCount,
+            paramLabel: paramLabel,
+            architecture: metadata["architectures"] ?? metadata["model_type"],
+            baseModelID: metadata["_name_or_path"],
+            familyKey: NameNormalizer.familyKey(fromName: dirName),
+            status: status,
+            files: files,
+            exclusiveBytes: totalAllocated,
+            totalBytes: totalAllocated,
+            rootPath: dir,
+            modifiedAt: latestModified,
+            rawMetadata: metadata
+        )
+    }
+
+    static func fileRef(for url: URL, stats: DiskUsage.FileStats) -> FileRef {
+        FileRef(
+            path: url,
+            logicalSize: stats.logicalSize,
+            allocatedSize: stats.allocatedSize,
+            inodeKey: stats.inodeKey
+        )
+    }
+
+    static func quantHint(
+        dominantDType: String?,
+        folderName: String,
+        metadata: [String: String],
+        format: ModelFormat
+    ) -> Quant? {
+        let lowered = folderName.lowercased()
+        if lowered.contains("4bit") || lowered.contains("4-bit") || lowered.contains("q4") {
+            return Quant(label: "4-bit")
+        }
+        if lowered.contains("8bit") || lowered.contains("8-bit") {
+            return Quant(label: "8-bit")
+        }
+        guard let dtype = dominantDType else { return nil }
+        switch dtype.uppercased() {
+        case "BF16": return Quant(label: "BF16")
+        case "F16", "HALF": return Quant(label: "F16")
+        case "F32", "FLOAT": return Quant(label: "F32")
+        case "F8_E4M3", "F8_E5M2": return Quant(label: "FP8")
+        default: return Quant(label: dtype)
+        }
+    }
+}
