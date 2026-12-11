@@ -255,3 +255,96 @@ import Foundation
     registry.add(path: URL(fileURLWithPath: dir.path + "/"))
     #expect(registry.entries.count == 1)
 }
+
+// MARK: - Strata & interrupted downloads
+
+@Test func folderSourceFindsStrataFile() throws {
+    let dir = try makeTempDir("fsstrata")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(count: 2048).write(to: dir.appendingPathComponent("Qwen4-35B-A3B-Ultra.strata"))
+    try Data("ok".utf8).write(to: dir.appendingPathComponent("Qwen4-35B-A3B-Ultra.strata.done"))
+
+    let records = try FolderSource.scan(folder: dir)
+
+    #expect(records.count == 1)
+    let record = try #require(records.first)
+    #expect(record.id.hasPrefix("file:"))
+    #expect(record.format == .unknown)
+    #expect(record.displayName == "Qwen4-35B-A3B-Ultra")
+    #expect(record.status.isComplete) // .done marker present
+    #expect(record.totalBytes > 0)
+}
+
+@Test func folderSourceStrataWithoutDoneMarkerIsPartial() throws {
+    let dir = try makeTempDir("fsstratapartial")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(count: 2048).write(to: dir.appendingPathComponent("unfinished.strata"))
+
+    let records = try FolderSource.scan(folder: dir)
+
+    let record = try #require(records.first)
+    if case .partial = record.status {} else {
+        Issue.record("expected partial, got \(record.status)")
+    }
+}
+
+@Test func folderSourceSkipsStalePartialWhenCompleteExists() throws {
+    let dir = try makeTempDir("fsstalepart")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(count: 2048).write(to: dir.appendingPathComponent("X.strata"))
+    try Data("ok".utf8).write(to: dir.appendingPathComponent("X.strata.done"))
+    try Data(count: 512).write(to: dir.appendingPathComponent("X.strata.part"))
+
+    let records = try FolderSource.scan(folder: dir)
+
+    #expect(records.count == 1) // only the complete record, no phantom partial
+    #expect(records.first?.status.isComplete == true)
+}
+
+@Test func folderSourceFindsIncompleteDownload() throws {
+    let dir = try makeTempDir("fsincomplete")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(count: 4096).write(to: dir.appendingPathComponent("model-00001-of-00009.safetensors.incomplete"))
+
+    let records = try FolderSource.scan(folder: dir)
+
+    #expect(records.count == 1)
+    let record = try #require(records.first)
+    #expect(record.id.hasPrefix("partial:"))
+    #expect(record.format == .safetensors)
+    #expect(record.displayName == "model-00001-of-00009")
+    if case .partial(let missing) = record.status {
+        #expect(missing == ["download incomplete"])
+    } else {
+        Issue.record("expected partial status")
+    }
+    #expect(record.totalBytes > 0)
+}
+
+@Test func folderSourceClaimsRootThatIsAModelDirectory() throws {
+    // Registering the model folder itself (shards directly inside the root)
+    // must yield one directory record — the Nanbeige case.
+    let root = try makeTempDir("fsrootmodel")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try minimalSafetensorsData().write(to: root.appendingPathComponent("model-00001-of-00002.safetensors"))
+    try Data(count: 100).write(to: root.appendingPathComponent("model-00002-of-00002.safetensors"))
+
+    let records = try FolderSource.scan(folder: root)
+
+    #expect(records.count == 1)
+    let record = try #require(records.first)
+    #expect(record.id.hasPrefix("dir:"))
+    #expect(record.format == .safetensors)
+    #expect(record.files.count == 2)
+    #expect(record.status.isComplete)
+}
+
+@Test func partialBaseURLExtensionDetection() throws {
+    let dir = URL(fileURLWithPath: "/tmp/store")
+    #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("model.gguf.part"))?.pathExtension == "gguf")
+    #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("model.safetensors.incomplete"))?.pathExtension == "safetensors")
+    #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("X.strata.part"))?.pathExtension == "strata")
+    #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("video.mp4.part")) == nil)   // not a weight
+    #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("profile.bin")) == nil)      // no partial suffix
+    #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("model.gguf")) == nil)       // complete file
+}

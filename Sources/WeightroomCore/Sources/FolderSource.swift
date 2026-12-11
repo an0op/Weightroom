@@ -84,10 +84,16 @@ public struct FolderSourceRegistry: Codable, Sendable {
 /// Scans user-chosen folders for model weight files.
 ///
 /// Discovery rules:
-/// - `*.gguf` files become one record each (id `file:<path>`).
+/// - `*.gguf` files become one record each (id `file:<path>`); split parts
+///   (`-00001-of-00002.gguf`) group into a single record.
+/// - `*.strata` files become one record each (id `file:<path>`, format
+///   `.unknown`); complete only when the sibling `<name>.done` marker exists.
 /// - A directory containing `*.safetensors` or `*.npz` (with or without
 ///   `config.json`) becomes one record for the whole directory
 ///   (id `dir:<path>`), covering both transformers and MLX layouts.
+/// - Interrupted downloads (`*.part`, `*.incomplete` of a weight file) become
+///   partial records (id `partial:<base-path>`), skipped when the complete
+///   base file exists alongside them.
 /// - Folders inside the Ollama or HF cache roots are skipped — those sources
 ///   already account for them, and double-counting would corrupt size stats.
 public enum FolderSource {
@@ -96,7 +102,10 @@ public enum FolderSource {
     static let maxDepth = 6
 
     /// Weight-file extensions we recognize.
-    static let weightExtensions: Set<String> = ["gguf", "safetensors", "npz"]
+    static let weightExtensions: Set<String> = ["gguf", "safetensors", "npz", "strata"]
+
+    /// Filename suffixes marking an interrupted download of a weight file.
+    static let partialSuffixes = ["incomplete", "part"]
 
     public static func scan(folder root: URL) throws -> [ModelRecord] {
         var rootResolved = PathResolution.fullyResolved(root)
@@ -120,6 +129,17 @@ public enum FolderSource {
 
         var records: [ModelRecord] = []
 
+        // The registered folder may itself BE a model directory (shards
+        // directly inside, e.g. a plain download folder). Claim it like any
+        // nested model directory; its subtree is not walked further, matching
+        // how nested model dirs are treated.
+        if containsShardWeights(in: rootResolved) {
+            if let record = try? directoryRecord(for: rootResolved) {
+                records.append(record)
+            }
+            return records
+        }
+
         // Walk with explicit depth control.
         var frontier: [(url: URL, depth: Int)] = [(rootResolved, 0)]
         var modelDirectories: Set<String> = [] // resolved dirs already claimed as a record
@@ -134,7 +154,8 @@ public enum FolderSource {
             ) else { continue }
 
             var childModelDirs: [URL] = []
-            var standaloneGGUFs: [URL] = []
+            var standaloneWeightFiles: [URL] = [] // gguf + strata
+            var partialWeightFiles: [URL] = []    // *.part / *.incomplete of weight files
 
             for item in contents {
                 let isDirectory = (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
@@ -152,10 +173,16 @@ public enum FolderSource {
                         frontier.append((item, depth + 1))
                     }
                 } else {
+                    // Interrupted downloads first: "part"/"incomplete" are not
+                    // weight extensions, so they'd be skipped by the guard below.
+                    if Self.partialBaseURL(for: item) != nil {
+                        partialWeightFiles.append(item)
+                        continue
+                    }
                     let ext = item.pathExtension.lowercased()
                     guard weightExtensions.contains(ext) else { continue }
-                    if ext == "gguf" {
-                        standaloneGGUFs.append(item)
+                    if ext == "gguf" || ext == "strata" {
+                        standaloneWeightFiles.append(item)
                     }
                     // safetensors/npz files are only claimed via their directory.
                 }
@@ -184,7 +211,8 @@ public enum FolderSource {
 
             // Standalone GGUF files directly in this directory. Split parts
             // (-00001-of-00002.gguf) group into a single record.
-            let (splits, singles) = FolderSource.groupSplitGGUFs(standaloneGGUFs)
+            let ggufs = standaloneWeightFiles.filter { $0.pathExtension.lowercased() == "gguf" }
+            let (splits, singles) = FolderSource.groupSplitGGUFs(ggufs)
             for (_, group) in splits where group.expected > 1 {
                 let parts = group.parts.sorted { $0.lastPathComponent < $1.lastPathComponent }
                 guard let record = try? splitGGUFRecord(parts: parts, expected: group.expected)
@@ -199,6 +227,28 @@ public enum FolderSource {
                 let resolved = PathResolution.fullyResolved(gguf)
                 if claimedFiles.contains(resolved.path) { continue }
                 if let record = try? ggufRecord(for: gguf) {
+                    records.append(record)
+                }
+            }
+
+            // Standalone Strata files: opaque single-file models, no header to
+            // parse. Each becomes its own record.
+            for strata in standaloneWeightFiles where strata.pathExtension.lowercased() == "strata" {
+                let resolved = PathResolution.fullyResolved(strata)
+                if claimedFiles.contains(resolved.path) { continue }
+                if let record = try? strataRecord(for: strata) {
+                    records.append(record)
+                }
+            }
+
+            // Interrupted downloads. A partial whose complete base file exists
+            // is a stale sidecar — the complete record already counts it.
+            for partial in partialWeightFiles {
+                let resolvedPartial = PathResolution.fullyResolved(partial)
+                if claimedFiles.contains(resolvedPartial.path) { continue }
+                guard let base = Self.partialBaseURL(for: partial) else { continue }
+                if FileManager.default.fileExists(atPath: base.path) { continue }
+                if let record = try? partialRecord(for: resolvedPartial, base: base) {
                     records.append(record)
                 }
             }
@@ -250,6 +300,24 @@ public enum FolderSource {
             groups[key] = group
         }
         return (groups, singles)
+    }
+
+    /// Suffixes of interrupted downloads, e.g. `model.gguf.part`,
+    /// `model.safetensors.incomplete`.
+    ///
+    /// Returns the URL of the base weight file the partial stands for
+    /// (same directory, suffix stripped), or nil when the file is not a
+    /// partial of a recognized weight type. Pure function — no disk access.
+    static func partialBaseURL(for file: URL) -> URL? {
+        let name = file.lastPathComponent
+        for suffix in partialSuffixes where name.hasSuffix(".\(suffix)") {
+            let baseName = String(name.dropLast(suffix.count + 1))
+            guard weightExtensions.contains((baseName as NSString).pathExtension.lowercased()) else {
+                return nil
+            }
+            return file.deletingLastPathComponent().appendingPathComponent(baseName)
+        }
+        return nil
     }
 
     public enum FolderError: Error, LocalizedError {
@@ -330,6 +398,70 @@ public enum FolderSource {
             rootPath: resolved,
             modifiedAt: stats.modifiedAt,
             rawMetadata: header?.allKVs ?? [:]
+        )
+    }
+
+    /// Record for a `.strata` single-file model (Strata's opaque container
+    /// format — no header parsing). Complete when Strata's sibling
+    /// `<name>.done` marker exists; partial otherwise.
+    static func strataRecord(for url: URL) throws -> ModelRecord {
+        let resolved = PathResolution.fullyResolved(url)
+        guard let stats = DiskUsage.stats(for: resolved) else {
+            throw FolderError.notADirectory(resolved)
+        }
+        let fileName = resolved.deletingPathExtension().lastPathComponent
+        // Strata marks completed downloads with a sibling `<name>.strata.done`.
+        let doneMarker = resolved.appendingPathExtension("done")
+        let status: ModelStatus = FileManager.default.fileExists(atPath: doneMarker.path)
+            ? .complete
+            : .partial(missing: ["download not finalized"])
+
+        return ModelRecord(
+            id: "file:\(resolved.path)",
+            source: .folder,
+            displayName: fileName,
+            format: .unknown,
+            paramLabel: NameNormalizer.paramLabel(fromName: fileName),
+            familyKey: NameNormalizer.familyKey(fromName: fileName),
+            status: status,
+            files: [fileRef(for: resolved, stats: stats)],
+            exclusiveBytes: stats.allocatedSize,
+            totalBytes: stats.allocatedSize,
+            rootPath: resolved,
+            modifiedAt: stats.modifiedAt,
+            rawMetadata: [:]
+        )
+    }
+
+    /// Record for an interrupted download (`*.part` / `*.incomplete`).
+    /// Counted so reclaimable bytes never go invisible; always partial.
+    static func partialRecord(for partial: URL, base: URL) throws -> ModelRecord {
+        guard let stats = DiskUsage.stats(for: partial) else {
+            throw FolderError.notADirectory(partial)
+        }
+        let baseName = base.deletingPathExtension().lastPathComponent
+        let format: ModelFormat
+        switch base.pathExtension.lowercased() {
+        case "gguf": format = .gguf
+        case "safetensors": format = .safetensors
+        case "npz": format = .mlx
+        default: format = .unknown
+        }
+
+        return ModelRecord(
+            id: "partial:\(base.path)",
+            source: .folder,
+            displayName: baseName,
+            format: format,
+            paramLabel: NameNormalizer.paramLabel(fromName: baseName),
+            familyKey: NameNormalizer.familyKey(fromName: baseName),
+            status: .partial(missing: ["download incomplete"]),
+            files: [fileRef(for: partial, stats: stats)],
+            exclusiveBytes: stats.allocatedSize,
+            totalBytes: stats.allocatedSize,
+            rootPath: partial.deletingLastPathComponent(),
+            modifiedAt: stats.modifiedAt,
+            rawMetadata: [:]
         )
     }
 

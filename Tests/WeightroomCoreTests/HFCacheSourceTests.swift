@@ -172,3 +172,65 @@ import Foundation
     #expect(orphans.fileCount == 1)
     #expect(orphans.totalBytes == alloc(cas.appendingPathComponent("orphanfile")))
 }
+/// Split GGUF parts (-0000k-of-0000N) must fold into a single record,
+/// not phantom halves — mirrors the FolderSource grouping behavior.
+@Test func hfCacheGroupsSplitGGUFPartsIntoOneRecord() async throws {
+    let hub = FileManager.default.temporaryDirectory.appendingPathComponent("wr-hfsplit-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: hub, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: hub) }
+
+    let repo = hub.appendingPathComponent("models--org--splitrepo", isDirectory: true)
+    try! FileManager.default.createDirectory(at: repo.appendingPathComponent("refs"), withIntermediateDirectories: true)
+    try! FileManager.default.createDirectory(at: repo.appendingPathComponent("blobs"), withIntermediateDirectories: true)
+    try! "commitsha123".write(to: repo.appendingPathComponent("refs/main"), atomically: true, encoding: .utf8)
+
+    func writeBlob(_ name: String, _ content: Data) -> URL {
+        let url = repo.appendingPathComponent("blobs").appendingPathComponent(name)
+        try! content.write(to: url)
+        return url
+    }
+    func link(_ fileName: String, to blob: URL) {
+        let snapDir = repo.appendingPathComponent("snapshots/commitsha123", isDirectory: true)
+        try! FileManager.default.createDirectory(at: snapDir, withIntermediateDirectories: true)
+        try! FileManager.default.createSymbolicLink(
+            at: snapDir.appendingPathComponent(fileName),
+            withDestinationURL: URL(fileURLWithPath: "../../blobs/\(blob.lastPathComponent)", relativeTo: snapDir)
+        )
+    }
+
+    let g1 = writeBlob("split1", minimalGGUFData(name: "Split Model"))
+    let g2 = writeBlob("split2", minimalGGUFData(name: "Split Model"))
+    link("model-00001-of-00002.gguf", to: g1)
+    link("model-00002-of-00002.gguf", to: g2)
+
+    let records = try await HFCacheSource(hubRoot: hub).scan()
+
+    #expect(records.count == 1)
+    let rec = try #require(records.first)
+    #expect(rec.id == "hf:org/splitrepo#model")
+    #expect(rec.displayName == "model")
+    #expect(rec.files.count == 2)
+    #expect(rec.status.isComplete)
+    #expect(rec.totalBytes == (DiskUsage.stats(for: g1)?.allocatedSize ?? 0) + (DiskUsage.stats(for: g2)?.allocatedSize ?? 0))
+    #expect(rec.quant?.label == "Q4_K_M") // minimalGGUFData file_type 22
+}
+
+/// Pure grouping: split parts group by directory+prefix; plain quants stay singles.
+@Test func groupSplitSnapFilesPartitionsPartsAndSingles() throws {
+    func snap(_ rel: String) -> HFCacheSource.ResolvedSnapFile {
+        HFCacheSource.ResolvedSnapFile(relPath: rel, finalPath: URL(fileURLWithPath: "/x/" + rel), exists: true)
+    }
+    let (groups, singles) = HFCacheSource.groupSplitSnapFiles([
+        snap("model-00001-of-00002.gguf"),
+        snap("model-00002-of-00002.gguf"),
+        snap("other-Q4_K_M.gguf"),
+    ])
+    #expect(groups.count == 1)
+    #expect(groups.values.first?.expected == 2)
+    #expect(groups.values.first?.parts.count == 2)
+    #expect(singles.count == 1)
+    #expect(singles.first?.relPath == "other-Q4_K_M.gguf")
+
+    #expect(HFCacheSource.stripSplitSuffix("model-00001-of-00002.gguf") == "model")
+    #expect(HFCacheSource.stripSplitSuffix("plain.gguf") == nil)
+}

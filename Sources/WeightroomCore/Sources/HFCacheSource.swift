@@ -113,7 +113,7 @@ public struct HFCacheSource {
 
     // MARK: - Per-repo scan
 
-    private struct ResolvedSnapFile {
+    struct ResolvedSnapFile {
         let relPath: String      // path inside snapshots/, e.g. "<commit>/model.safetensors"
         let finalPath: URL       // fully resolved real path (symlink chain followed)
         let exists: Bool
@@ -304,8 +304,70 @@ public struct HFCacheSource {
 
         // --- record assembly ---
         if format == .gguf && ggufFiles.count > 1 {
-            // One record per quantization file.
-            return ggufFiles.map { file in
+            // Split parts (-0000k-of-0000N) form one model; standalone
+            // quantization files each get their own record.
+            let (groups, standalone) = Self.groupSplitSnapFiles(ggufFiles)
+            var records: [ModelRecord] = []
+
+            for (_, group) in groups.sorted(by: { $0.key < $1.key }) where group.expected > 1 {
+                let parts = group.parts.sorted {
+                    ($0.relPath as NSString).lastPathComponent < ($1.relPath as NSString).lastPathComponent
+                }
+                let first = parts[0]
+                let firstFileName = (first.relPath as NSString).lastPathComponent
+                let baseName = Self.stripSplitSuffix(firstFileName) ?? firstFileName
+
+                var fileRefs: [FileRef] = []
+                var bytes: Int64 = 0
+                var lastAccess: Date?
+                var header: GGUFHeader?
+                for part in parts {
+                    if let stats = DiskUsage.stats(for: part.finalPath) {
+                        fileRefs.append(FileRef(path: part.finalPath, logicalSize: stats.logicalSize, allocatedSize: stats.allocatedSize, inodeKey: stats.inodeKey))
+                        bytes += stats.allocatedSize
+                        if let at = stats.accessedAt, at > (lastAccess ?? .distantPast) { lastAccess = at }
+                    }
+                    if header == nil,
+                       GGUFReader.looksLikeGGUF(at: part.finalPath),
+                       let parsed = try? GGUFReader.readHeader(at: part.finalPath) {
+                        header = parsed
+                    }
+                }
+                let groupQuant: Quant?
+                if let h = header, let ft = h.fileType, let label = GGUFFileType.quantLabel(for: ft) {
+                    groupQuant = Quant(label: label)
+                } else if let fromName = Self.quantLabelFromFileName(baseName) {
+                    groupQuant = Quant(label: fromName)
+                } else {
+                    groupQuant = nil
+                }
+                records.append(ModelRecord(
+                    id: "hf:\(repoID)#\(baseName)",
+                    source: .hfCache,
+                    displayName: baseName,
+                    publisher: publisher,
+                    format: .gguf,
+                    quant: groupQuant,
+                    paramCount: header?.tensorParamCount,
+                    paramLabel: header?.sizeLabel ?? NameNormalizer.paramLabel(fromName: baseName),
+                    architecture: header?.architecture ?? architecture,
+                    contextLength: header?.contextLength ?? contextLength,
+                    baseModelID: baseModelID,
+                    familyKey: familyKey,
+                    status: status,
+                    files: fileRefs,
+                    exclusiveBytes: bytes,
+                    totalBytes: bytes,
+                    rootPath: first.finalPath,
+                    revision: revision,
+                    modifiedAt: modifiedAt,
+                    lastAccessHint: lastAccess ?? maxAccess,
+                    rawMetadata: raw
+                ))
+            }
+
+            // One record per standalone quantization file.
+            records.append(contentsOf: standalone.map { file in
                 let fileName = (file.relPath as NSString).lastPathComponent
                 let stats = DiskUsage.stats(for: file.finalPath)
                 let header = try? GGUFReader.readHeader(at: file.finalPath)
@@ -344,7 +406,8 @@ public struct HFCacheSource {
                     lastAccessHint: stats?.accessedAt ?? maxAccess,
                     rawMetadata: raw
                 )
-            }
+            })
+            return records
         }
 
         // Repo-level record.
@@ -446,6 +509,56 @@ public struct HFCacheSource {
             }
         }
         return missing.sorted()
+    }
+
+    struct SnapSplitGroup {
+        /// Number of parts the naming claims the model has.
+        let expected: Int
+        /// Snapshot part files found in the cache.
+        var parts: [ResolvedSnapFile]
+    }
+
+    /// Partition snapshot GGUF files into `-0000k-of-0000N` split groups and
+    /// standalone quantization files. Pure function — no disk access — so it
+    /// is directly testable.
+    static func groupSplitSnapFiles(_ files: [ResolvedSnapFile]) -> (groups: [String: SnapSplitGroup], singles: [ResolvedSnapFile]) {
+        var groups: [String: SnapSplitGroup] = [:]
+        var singles: [ResolvedSnapFile] = []
+        let pattern = #"-(\d+)-of-(\d+)\.gguf$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return ([:], files)
+        }
+        for file in files {
+            let name = (file.relPath as NSString).lastPathComponent
+            let range = NSRange(name.startIndex..., in: name)
+            guard let match = regex.firstMatch(in: name, range: range),
+                  match.numberOfRanges >= 3,
+                  let totalRange = Range(match.range(at: 2), in: name),
+                  let expected = Int(name[totalRange]), expected > 1,
+                  let fullRange = Range(match.range(at: 0), in: name)
+            else {
+                singles.append(file)
+                continue
+            }
+            let prefix = String(name[name.startIndex..<fullRange.lowerBound])
+            let dirPrefix = (file.relPath as NSString).deletingLastPathComponent
+            let key = dirPrefix + "|" + prefix
+            var group = groups[key] ?? SnapSplitGroup(expected: expected, parts: [])
+            group.parts.append(file)
+            groups[key] = group
+        }
+        return (groups, singles)
+    }
+
+    /// "model-00001-of-00002.gguf" → "model"; nil when the suffix is absent.
+    static func stripSplitSuffix(_ name: String) -> String? {
+        let pattern = #"-(\d+)-of-(\d+)\.gguf$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(name.startIndex..., in: name)
+        guard let match = regex.firstMatch(in: name, range: range),
+              let fullRange = Range(match.range(at: 0), in: name)
+        else { return nil }
+        return String(name[name.startIndex..<fullRange.lowerBound])
     }
 
     /// Quantization label parsed from a GGUF filename, e.g. "…-Q4_K_M.gguf".

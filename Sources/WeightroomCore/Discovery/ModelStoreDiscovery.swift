@@ -20,10 +20,13 @@ public enum ModelStoreDiscovery {
     /// Minimum file size to consider (bytes) — ignores thumbnails and junk.
     public static let minFileSizeBytes: Int64 = 50 * 1024 * 1024
 
-    /// Weight extensions that mark a file as model data.
+    /// Weight extensions that mark a file as model data. "incomplete" covers
+    /// interrupted HF-style downloads (`*.safetensors.incomplete`); bare
+    /// "*.part" is deliberately excluded as too often non-model junk.
     public static let weightExtensions: Set<String> = [
         "gguf", "safetensors", "npz", "onnx", "pt", "pth",
         "ckpt", "h5", "tflite", "mlmodel", "litertlm", "bin",
+        "strata", "incomplete",
     ]
 
     /// Directories whose contents are app noise, never user models.
