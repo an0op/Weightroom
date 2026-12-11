@@ -123,6 +123,14 @@ struct ContentView: View {
                 .keyboardShortcut("r", modifiers: .command)
                 .help("Rescan all model sources")
 
+                Button {
+                    store.showDuplicatesSheet = true
+                } label: {
+                    Label("Duplicates", systemImage: "doc.on.doc")
+                }
+                .disabled(store.records.isEmpty)
+                .help("Find byte-identical duplicate files across the library")
+
                 Menu {
                     Button("Export as CSV…") { store.exportLibrary(format: .csv) }
                     Button("Export as JSON…") { store.exportLibrary(format: .json) }
@@ -152,6 +160,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showDiscoverSheet) {
             DiscoverStoresSheet()
+        }
+        .sheet(isPresented: $store.showDuplicatesSheet) {
+            DuplicatesSheet()
         }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()

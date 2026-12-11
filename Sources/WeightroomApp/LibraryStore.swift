@@ -432,9 +432,11 @@ final class LibraryStore {
         wantsRemovalSheet = true
     }
 
-    func beginCleanup(of records: [ModelRecord]) {
-        removalRecords = records
-        removalPlan = RemovalPlanner.plan(recordsToRemove: records, allRecords: records)
+    func beginCleanup(of recordsToRemove: [ModelRecord]) {
+        removalRecords = recordsToRemove
+        // allRecords is the full library so files shared with records that
+        // are NOT being removed are kept (same protection as beginRemoval).
+        removalPlan = RemovalPlanner.plan(recordsToRemove: recordsToRemove, allRecords: records)
         pendingLargeConfirmation = false
         wantsRemovalSheet = true
     }
@@ -635,6 +637,69 @@ final class LibraryStore {
 
     func dismissDiscoveredStore(_ candidate: ModelStoreDiscovery.Candidate) {
         discoveredStores.removeAll { $0.id == candidate.id }
+    }
+
+    // MARK: Duplicates
+
+    private(set) var duplicateGroups: [DuplicatesFinder.Group] = []
+    private(set) var findingDuplicates = false
+    private(set) var duplicateHashProgress: (done: Int, total: Int)?
+    var showDuplicatesSheet = false
+    /// Paths of duplicate instances the user marked for removal.
+    private(set) var duplicateSelection: Set<String> = []
+
+    /// Hashes same-size candidates across the library. Runs off the main
+    /// actor; the sheet shows progress.
+    func findDuplicates() async {
+        guard !findingDuplicates else { return }
+        findingDuplicates = true
+        duplicateSelection = []
+        duplicateHashProgress = nil
+        let library = records
+        let groups = await DuplicatesFinder.findDuplicates(in: library) { done, total in
+            Task { @MainActor in
+                self.duplicateHashProgress = (done, total)
+            }
+        }
+        duplicateGroups = groups
+        findingDuplicates = false
+    }
+
+    func toggleDuplicateSelection(_ instance: DuplicatesFinder.Instance) {
+        if duplicateSelection.contains(instance.path.path) {
+            duplicateSelection.remove(instance.path.path)
+        } else {
+            duplicateSelection.insert(instance.path.path)
+        }
+    }
+
+    /// A duplicate instance can only be removed directly when its owning
+    /// record consists of exactly that one file — deleting a multi-file
+    /// record would take more than the user selected.
+    func removableRecord(for instance: DuplicatesFinder.Instance) -> ModelRecord? {
+        guard let record = records.first(where: { $0.id == instance.recordID }),
+              record.files.count == 1,
+              record.files.first?.path.path == instance.path.path
+        else { return nil }
+        return record
+    }
+
+    var selectedDuplicateRecords: [ModelRecord] {
+        duplicateGroups.flatMap(\.instances)
+            .filter { duplicateSelection.contains($0.path.path) }
+            .compactMap { removableRecord(for: $0) }
+    }
+
+    /// Hands the selected duplicates to the standard removal flow (trash
+    /// toggle, in-use warning, large-removal confirmation, rescan).
+    func removeSelectedDuplicates() {
+        let targets = selectedDuplicateRecords
+        guard !targets.isEmpty else { return }
+        removalRecords = targets
+        removalPlan = RemovalPlanner.plan(recordsToRemove: targets, allRecords: records)
+        pendingLargeConfirmation = false
+        showDuplicatesSheet = false
+        wantsRemovalSheet = true
     }
 
     // MARK: Quick switcher (⌘K)
