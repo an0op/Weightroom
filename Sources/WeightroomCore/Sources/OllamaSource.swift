@@ -117,6 +117,14 @@ public struct OllamaSource {
             if !config.capabilities.isEmpty { raw["capabilities"] = config.capabilities.joined(separator: ", ") }
             if !config.families.isEmpty { raw["families"] = config.families.joined(separator: ", ") }
             raw["layers"] = String(manifest.layers.count)
+            // GGUF architecture dimensions (block counts, head dims, …) ride
+            // along in the record so parameter advice can read them;
+            // ollama config keys win on collisions.
+            if let header = ggufHeader {
+                for (key, value) in header.allKVs where raw[key] == nil {
+                    raw[key] = value
+                }
+            }
 
             records.append(ModelRecord(
                 id: recordID,

@@ -73,7 +73,8 @@ public struct ModelFitness: Sendable, Identifiable {
 /// overhead on top.
 public enum HardwareAdvisor {
 
-    /// Weights plus runtime/KV overhead factor applied to on-disk size.
+    /// Runtime overhead factor applied to on-disk size (weights + buffers).
+    /// KV-cache memory is accounted separately by ModelParameters advice.
     public static let overheadFactor = 1.15
 
     /// Estimated peak memory for loading a model of `totalBytes` on disk.

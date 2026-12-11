@@ -61,9 +61,16 @@ public enum HFConfigParser {
         }
         config.torchDtype = (object["torch_dtype"] as? String)
             ?? ((object["dtype"] as? String))
-        config.hiddenSize = (object["hidden_size"] as? NSNumber)?.intValue
-        config.numLayers = (object["num_hidden_layers"] as? NSNumber)?.intValue
-        config.maxPositionEmbeddings = (object["max_position_embeddings"] as? NSNumber)?.intValue
+        // Multimodal configs (Qwen4-style) nest the language dimensions
+        // under text_config — fall back to it for the typed fields.
+        let textConfig = (object["text_config"] as? [String: Any]) ?? [:]
+        func nestedInt(_ obj: [String: Any], _ key: String) -> Int? {
+            (obj[key] as? NSNumber)?.intValue
+        }
+        config.hiddenSize = nestedInt(object, "hidden_size") ?? nestedInt(textConfig, "hidden_size")
+        config.numLayers = nestedInt(object, "num_hidden_layers") ?? nestedInt(textConfig, "num_hidden_layers")
+        config.maxPositionEmbeddings = nestedInt(object, "max_position_embeddings")
+            ?? nestedInt(textConfig, "max_position_embeddings")
 
         // MLX puts quantization at the top level: {"quantization": {"bits": 4, "group_size": 64, "mode": "nvfp4"}}
         if let q = object["quantization"] as? [String: Any] {
@@ -88,16 +95,32 @@ public enum HFConfigParser {
             }
         }
 
-        // Flattened raw view for the detail panel.
+        // Flattened raw view for the detail panel. Known nested sub-configs
+        // (text_config, llm_config) are flattened with a prefix so
+        // multimodal configs still expose their architecture dimensions.
         for (key, value) in object {
-            switch value {
-            case let s as String: config.raw[key] = s
-            case let n as NSNumber: config.raw[key] = n.stringValue
-            case let b as Bool: config.raw[key] = b ? "true" : "false"
-            default: break // skip arrays/dicts in the flat view
-            }
+            Self.flattenScalar(into: &config.raw, prefix: "", key: key, value: value)
         }
         return config
+    }
+
+    /// Sub-config dictionary names whose scalars are flattened into `raw`
+    /// with a "<name>." prefix.
+    static let nestedConfigKeys: Set<String> = ["text_config", "llm_config"]
+    static let maxFlattenDepth = 2
+
+    static func flattenScalar(into raw: inout [String: String], prefix: String, key: String, value: Any, depth: Int = 0) {
+        switch value {
+        case let s as String: raw[prefix + key] = s
+        case let n as NSNumber: raw[prefix + key] = n.stringValue
+        case let b as Bool: raw[prefix + key] = b ? "true" : "false"
+        case let d as [String: Any]
+            where depth < maxFlattenDepth && nestedConfigKeys.contains(key):
+            for (subKey, subValue) in d {
+                flattenScalar(into: &raw, prefix: "\(prefix)\(key).", key: subKey, value: subValue, depth: depth + 1)
+            }
+        default: break // arrays and unknown dicts are skipped
+        }
     }
 
     /// Parse YAML frontmatter from a README (first ~16 KB). Simple `key: value` lines only.

@@ -131,6 +131,13 @@ struct ContentView: View {
                 .disabled(store.records.isEmpty)
                 .help("Find byte-identical duplicate files across the library")
 
+                Button {
+                    store.showDoctorSheet = true
+                } label: {
+                    Label("Doctor", systemImage: "stethoscope")
+                }
+                .help("System health checks and model run parameters")
+
                 Menu {
                     Button("Export as CSV…") { store.exportLibrary(format: .csv) }
                     Button("Export as JSON…") { store.exportLibrary(format: .json) }
@@ -163,6 +170,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.showDuplicatesSheet) {
             DuplicatesSheet()
+        }
+        .sheet(isPresented: $store.showDoctorSheet) {
+            DoctorSheet()
         }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()

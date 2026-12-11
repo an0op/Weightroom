@@ -702,6 +702,49 @@ final class LibraryStore {
         wantsRemovalSheet = true
     }
 
+    // MARK: Doctor
+
+    private(set) var doctorFindings: [DoctorFinding] = []
+    private(set) var modelAdvice: [ModelParameters.Advice] = []
+    private(set) var runningDoctor = false
+    var showDoctorSheet = false
+
+    /// Runs the system health checks and per-model parameter advice. IO
+    /// happens here; the checks themselves are pure core functions.
+    func runDoctor() async {
+        guard !runningDoctor else { return }
+        runningDoctor = true
+        defer { runningDoctor = false }
+
+        // Refresh free space — a cached scan may be stale. Quota settings
+        // use decimal GB, matching the quota alerts.
+        let free = DiskUsage.volumeFreeBytes(for: ModelPaths.home)
+        volumeFreeBytes = free
+        let decimalGB = 1_000_000_000.0
+
+        let daemonUp = await DownloadManager.ollamaDaemonReachable()
+        ollamaDaemonUp = daemonUp
+        let hfCLI = DownloadManager.findHFCLI()
+
+        doctorFindings = Doctor.runChecks(
+            ollamaDaemonUp: daemonUp,
+            hfCLIPath: hfCLI,
+            volumeFreeBytes: free,
+            quotaMinFreeBytes: quotaMinFreeGB > 0 ? Int64(quotaMinFreeGB * decimalGB) : nil,
+            quotaMaxModelsBytes: quotaMaxModelsGB > 0 ? Int64(quotaMaxModelsGB * decimalGB) : nil,
+            attributedLibraryBytes: totalAttributedBytes,
+            records: records,
+            xetOrphanFiles: xetOrphans?.fileCount ?? 0,
+            xetOrphanBytes: xetOrphans?.totalBytes ?? 0
+        )
+
+        let library = records
+        let profile = HardwareProfile.current()
+        modelAdvice = await Task.detached(priority: .userInitiated) {
+            ModelParameters.advise(records: library, profile: profile)
+        }.value
+    }
+
     // MARK: Quick switcher (⌘K)
 
     var showQuickSwitcher = false

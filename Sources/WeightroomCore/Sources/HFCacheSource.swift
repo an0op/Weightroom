@@ -333,6 +333,14 @@ public struct HFCacheSource {
                         header = parsed
                     }
                 }
+                // GGUF architecture dimensions ride along in the record so
+                // parameter advice can read them; existing keys win.
+                var groupRaw = raw
+                if let header {
+                    for (key, value) in header.allKVs where groupRaw[key] == nil {
+                        groupRaw[key] = value
+                    }
+                }
                 let groupQuant: Quant?
                 if let h = header, let ft = h.fileType, let label = GGUFFileType.quantLabel(for: ft) {
                     groupQuant = Quant(label: label)
@@ -362,7 +370,7 @@ public struct HFCacheSource {
                     revision: revision,
                     modifiedAt: modifiedAt,
                     lastAccessHint: lastAccess ?? maxAccess,
-                    rawMetadata: raw
+                    rawMetadata: groupRaw
                 ))
             }
 
@@ -371,6 +379,14 @@ public struct HFCacheSource {
                 let fileName = (file.relPath as NSString).lastPathComponent
                 let stats = DiskUsage.stats(for: file.finalPath)
                 let header = try? GGUFReader.readHeader(at: file.finalPath)
+                // GGUF architecture dimensions ride along in the record so
+                // parameter advice can read them; existing keys win.
+                var fileRaw = raw
+                if let header {
+                    for (key, value) in header.allKVs where fileRaw[key] == nil {
+                        fileRaw[key] = value
+                    }
+                }
                 let fileQuant: Quant?
                 if let h = header, let ft = h.fileType, let label = GGUFFileType.quantLabel(for: ft) {
                     fileQuant = Quant(label: label)
@@ -404,10 +420,19 @@ public struct HFCacheSource {
                     revision: revision,
                     modifiedAt: modifiedAt,
                     lastAccessHint: stats?.accessedAt ?? maxAccess,
-                    rawMetadata: raw
+                    rawMetadata: fileRaw
                 )
             })
             return records
+        }
+
+        // Single-GGUF repos: header dimensions ride along too.
+        var repoRaw = raw
+        if let only = ggufFiles.first,
+           let header = try? GGUFReader.readHeader(at: only.finalPath) {
+            for (key, value) in header.allKVs where repoRaw[key] == nil {
+                repoRaw[key] = value
+            }
         }
 
         // Repo-level record.
@@ -432,7 +457,7 @@ public struct HFCacheSource {
             revision: revision,
             modifiedAt: modifiedAt,
             lastAccessHint: maxAccess,
-            rawMetadata: raw
+            rawMetadata: repoRaw
         )]
     }
 

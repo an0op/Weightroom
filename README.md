@@ -4,7 +4,7 @@
 
 See every model you have — Ollama, Hugging Face cache, and local folders — with accurate disk accounting, and download, organize, and clean them up from one place.
 
-![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-84%20passing-brightgreen)
 
 ## Features
 
@@ -33,6 +33,10 @@ See every model you have — Ollama, Hugging Face cache, and local folders — w
 - In-use detection (Ollama `/api/ps` + `lsof`) warns before deleting loaded models
 - Trash option; double-confirm for removals over 20 GB
 - Xet CAS orphan cleaning for Hugging Face caches
+
+### 🩺 Doctor
+- System health checks: Ollama daemon, `hf` CLI, disk headroom vs quota, incomplete downloads, orphaned Xet blobs
+- Per-model run parameters: memory verdict, KV-cache cost per token (hybrid-attention architectures flagged as upper bounds), largest context that fits, copyable runner snippet (`num_ctx` / `-c` / `--max-kv-size`)
 - Duplicate finder: SHA-256 over same-size files finds byte-identical copies across sources (hard links and shared CAS blobs never flagged); removal reuses the safe flow
 
 ### 🏷 Organization
@@ -51,7 +55,7 @@ Sources/
   WeightroomApp/    SwiftUI UI — dashboard, library, sheets, menu bar.
   wr/               CLI dev harness (scan/verify against du).
 Tests/
-  WeightroomCoreTests/  66 tests.
+  WeightroomCoreTests/  84 tests.
 scripts/
   bundle.sh         Builds and assembles build/Weightroom.app.
   make-icon.swift   Generates the app icon programmatically.
@@ -65,7 +69,7 @@ scripts/
 
 ```sh
 swift build                  # debug build
-swift test                   # 66 tests
+swift test                   # 84 tests
 scripts/bundle.sh release    # → build/Weightroom.app (ad-hoc signed)
 open build/Weightroom.app
 ```
