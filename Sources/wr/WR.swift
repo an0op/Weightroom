@@ -24,6 +24,10 @@ struct WR {
             await scanFolder(args: args)
         case "folders":
             await manageFolders(args: Array(args.dropFirst()))
+        case "volumes":
+            runVolumes(json: args.contains("--json"))
+        case "ferry":
+            await runFerry(Array(args.dropFirst()))
         default:
             FileHandle.standardError.write("wr: unknown command '\(command)'\n".data(using: .utf8)!)
             usage()
@@ -44,6 +48,9 @@ struct WR {
           wr folders               List registered folder sources
           wr folders add <path>    Register a folder source
           wr folders remove <path> Unregister a folder source
+          wr volumes [--json]      List transferable external volumes
+          wr ferry [names]         Ferry models to an external volume
+                                   (--to <mount|name>, --json)
           wr version               Print version
         """)
     }
@@ -298,4 +305,149 @@ struct WR {
             exit(1)
         }
     }
+
+    // MARK: - volumes
+
+    /// Lists transferable external volumes (SD cards, USB drives).
+    static func runVolumes(json: Bool) {
+        let volumes = ExternalVolumes.scan()
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(volumes) {
+                print(String(data: data, encoding: .utf8) ?? "[]")
+            }
+            return
+        }
+        if volumes.isEmpty {
+            print("No transferable volumes mounted (plug in an SD card or USB drive).")
+            return
+        }
+        for v in volumes {
+            let fs = v.fileSystem.isEmpty ? "?" : v.fileSystem
+            let limit = v.has4GBLimit ? "  [FAT32: 4 GB file limit]" : ""
+            print("\(v.name)  —  \(SizeFormat.string(v.freeBytes)) free of \(SizeFormat.string(v.totalBytes))  (\(fs), \(v.url.path))\(limit)")
+        }
+    }
+
+    // MARK: - ferry
+
+    /// Headless ferry: `wr ferry [name-substrings...] [--to <mount|name>] [--json]`
+    ///
+    /// With no names, ferries the whole library. Waits for completion and
+    /// prints per-file failures on error.
+    static func runFerry(_ args: [String]) async {
+        var toPath: String?
+        var json = false
+        var names: [String] = []
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--to":
+                i += 1
+                if i < args.count { toPath = args[i] }
+            case "--json":
+                json = true
+            default:
+                names.append(args[i])
+            }
+            i += 1
+        }
+
+        let (records, _) = await scanAll()
+        let chosen: [ModelRecord]
+        if names.isEmpty {
+            chosen = records
+        } else {
+            chosen = records.filter { record in
+                names.contains { record.displayName.localizedCaseInsensitiveContains($0) }
+            }
+            for name in names where !chosen.contains(where: { $0.displayName.localizedCaseInsensitiveContains(name) }) {
+                FileHandle.standardError.write(Data("wr ferry: no model matching '\(name)'\n".utf8))
+            }
+        }
+        guard !chosen.isEmpty else {
+            print("Nothing to ferry.")
+            exit(2)
+        }
+
+        let volumes = ExternalVolumes.scan()
+        guard !volumes.isEmpty else {
+            print("No transferable volumes mounted. Plug in a drive, then retry.")
+            exit(2)
+        }
+        let volume: ExternalVolume
+        if let toPath {
+            let standardized = URL(fileURLWithPath: toPath).standardizedFileURL.path
+            guard let match = volumes.first(where: {
+                $0.url.standardizedFileURL.path == standardized || $0.name == toPath
+            }) else {
+                print("wr ferry: no mounted volume matching '\(toPath)'")
+                runVolumes(json: false)
+                exit(2)
+            }
+            volume = match
+        } else if volumes.count == 1 {
+            volume = volumes[0]
+        } else {
+            print("Multiple volumes mounted — pick one with --to:")
+            runVolumes(json: false)
+            exit(2)
+        }
+
+        guard let plan = TransferPlanner.plan(records: chosen, volume: volume) else {
+            print("Nothing transferable in the selection.")
+            exit(2)
+        }
+        guard plan.fitsOnVolume else {
+            print("Not enough space on \(volume.name): need \(SizeFormat.string(plan.shortfallBytes)) more.")
+            exit(2)
+        }
+
+        FileHandle.standardError.write(Data("Ferrying \(plan.records.count) model(s), \(SizeFormat.string(plan.totalBytes)) → \(volume.name) (\(volume.url.path))\n".utf8))
+        do {
+            try TransferEngine.shared.enqueue(plan)
+        } catch {
+            reportError("ferry", error)
+            exit(1)
+        }
+
+        var lastPct = -1
+        while TransferEngine.shared.hasActiveTasks() {
+            if let task = TransferEngine.shared.task(id: plan.volume.id) {
+                let pct = Int(task.progress * 100)
+                if pct != lastPct {
+                    lastPct = pct
+                    FileHandle.standardError.write(Data("\r  \(pct)%".utf8))
+                }
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        FileHandle.standardError.write(Data("\n".utf8))
+
+        guard let final = TransferEngine.shared.task(id: plan.volume.id) else { return }
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(final) {
+                print(String(data: data, encoding: .utf8) ?? "{}")
+            }
+            return
+        }
+        switch final.status {
+        case .done:
+            print("✓ \(final.message ?? "Done")")
+        case .failed:
+            print("✗ \(final.message ?? "Failed")")
+            for file in final.files where file.status == .failed {
+                print("   - \(file.name): \(file.error ?? "unknown error")")
+            }
+            exit(1)
+        case .cancelled:
+            print("Cancelled.")
+        default:
+            print("Status: \(final.status.rawValue)")
+        }
+    }
+
 }

@@ -12,6 +12,7 @@ struct GalleryView: View {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(store.sortedRecords) { record in
                     ModelCard(record: record)
+                        .draggable(record.id)
                         .onTapGesture {
                             store.selection = [record.id]
                         }

@@ -177,6 +177,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()
         }
+        .sheet(isPresented: $store.showFerrySheet) {
+            DriveFerryView()
+        }
         .task {
             store.loadCacheIfAvailable()
             await store.rescan()
@@ -760,6 +763,9 @@ struct BulkContextMenu: View {
         }
         if !chosen.isEmpty {
             Divider()
+            Button("Transfer to Drive…") {
+                store.openFerry(for: ids)
+            }
             Button("Remove… (\(chosen.count))", role: .destructive) {
                 if chosen.count == 1, let record = chosen.first {
                     store.beginRemoval(of: record)

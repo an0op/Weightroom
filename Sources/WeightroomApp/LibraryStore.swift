@@ -596,6 +596,24 @@ final class LibraryStore {
         refreshTransferState()
     }
 
+    /// Ferry sheet presentation state.
+    var showFerrySheet = false
+    /// Model ids queued for the next ferry (set by the context menu, extended
+    /// by dropping gallery cards onto the open sheet).
+    var ferryRecordIDs: Set<String> = []
+
+    func openFerry(for ids: Set<ModelRecord.ID>) {
+        ferryRecordIDs = ids
+        showFerrySheet = true
+        refreshVolumes()
+        refreshTransferState()
+    }
+
+    func addFerryRecord(_ id: String) {
+        guard records.contains(where: { $0.id == id }) else { return }
+        ferryRecordIDs.insert(id)
+    }
+
     func addHFModel(repo: String, files: [String]? = nil) async {
         let trimmed = repo.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
