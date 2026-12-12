@@ -4,7 +4,11 @@
 
 See every model you have — Ollama, Hugging Face cache, and local folders — with accurate disk accounting, and download, organize, and clean them up from one place.
 
-![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-84%20passing-brightgreen)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green)
+
+## Install
+
+Download **Weightroom-1.0.0.dmg** from [Releases](https://github.com/an0op/Weightroom/releases/latest), drag it to Applications, and launch. The app is notarized by Apple and updates itself (Sparkle, Ed25519-signed appcast).
 
 ## Features
 
@@ -46,6 +50,11 @@ See every model you have — Ollama, Hugging Face cache, and local folders — w
 - Storage quota notifications, launch at login
 - Export CSV / JSON, share a styled HTML report
 
+### 🔄 Maintenance
+- Automatic updates via Sparkle 2 — Ed25519-signed appcast on GitHub Releases
+- Diagnostics: unified-log mirror plus a 500-event ring buffer; "Export diagnostics…" in the Doctor sheet
+- About panel with version, repository links, and license
+
 ## Architecture
 
 ```
@@ -55,13 +64,13 @@ Sources/
   WeightroomApp/    SwiftUI UI — dashboard, library, sheets, menu bar.
   wr/               CLI dev harness (scan/verify against du).
 Tests/
-  WeightroomCoreTests/  84 tests.
+  WeightroomCoreTests/  89 tests.
 scripts/
   bundle.sh         Builds and assembles build/Weightroom.app.
   make-icon.swift   Generates the app icon programmatically.
 ```
 
-- Zero third-party dependencies. SwiftPM only — no Xcode project.
+- One dependency: Sparkle 2 (auto-updates), consumed as an SPM binary target. SwiftPM only — no Xcode project.
 - Size accounting verified against `du` to within 0.001%.
 - State lives in `~/Library/Application Support/Weightroom/`.
 
@@ -69,8 +78,8 @@ scripts/
 
 ```sh
 swift build                  # debug build
-swift test                   # 84 tests
-scripts/bundle.sh release    # → build/Weightroom.app (ad-hoc signed)
+swift test                   # 89 tests
+scripts/bundle.sh release    # → build/Weightroom.app (Developer ID + hardened runtime)
 open build/Weightroom.app
 ```
 
@@ -80,4 +89,4 @@ require a running Ollama daemon.
 
 ## License
 
-Private / all rights reserved (for now).
+MIT — see [LICENSE](LICENSE).
