@@ -4,11 +4,11 @@
 
 See every model you have — Ollama, Hugging Face cache, and local folders — with accurate disk accounting, and download, organize, and clean them up from one place.
 
-![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-98%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green)
 
 ## Install
 
-Download **Weightroom-1.0.0.dmg** from [Releases](https://github.com/an0op/Weightroom/releases/latest), drag it to Applications, and launch. The app is notarized by Apple and updates itself (Sparkle, Ed25519-signed appcast).
+Download the latest **Weightroom DMG** from [Releases](https://github.com/an0op/Weightroom/releases/latest), drag it to Applications, and launch. The app is notarized by Apple and updates itself (Sparkle, Ed25519-signed appcast).
 
 ## Features
 
@@ -28,6 +28,8 @@ Download **Weightroom-1.0.0.dmg** from [Releases](https://github.com/an0op/Weigh
 - Format/quant chips, proportional size bars, status pills, in-use pulse
 
 ### ⬇️ Downloads
+- **Variant Explorer** — search the Hugging Face Hub, browse every variant of a model (each quantization with its exact size, split shards and per-quant directories grouped), and download just the ones you pick
+- Gated models (Llama, Gemma…) supported: paste an HF token once — it is stored only in your macOS Keychain
 - Pull from the Ollama registry (streaming progress) or Hugging Face (`hf` CLI)
 - Bulk paste: queue a list of models at once
 - Queue of 2 concurrent downloads, speed estimate, cancel, auto-rescan on completion
@@ -64,7 +66,7 @@ Sources/
   WeightroomApp/    SwiftUI UI — dashboard, library, sheets, menu bar.
   wr/               CLI dev harness (scan/verify against du).
 Tests/
-  WeightroomCoreTests/  89 tests.
+  WeightroomCoreTests/  98 tests.
 scripts/
   bundle.sh         Builds and assembles build/Weightroom.app.
   make-icon.swift   Generates the app icon programmatically.
@@ -78,7 +80,7 @@ scripts/
 
 ```sh
 swift build                  # debug build
-swift test                   # 89 tests
+swift test                   # 98 tests
 scripts/bundle.sh release    # → build/Weightroom.app (Developer ID + hardened runtime)
 open build/Weightroom.app
 ```
