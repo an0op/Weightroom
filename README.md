@@ -47,7 +47,7 @@ Download the latest **Weightroom DMG** from [Releases](https://github.com/an0op/
 
 ### 🏷 Organization
 - Favorites, tags, sidebar smart filters (needs attention, stale 90+ days)
-- Local folder sources: standalone GGUFs and safetensors/MLX directories, plus Strata `.strata` containers and interrupted downloads (`.part`/`.incomplete`) tracked as partial records
+- Local folder sources: standalone GGUFs and safetensors/MLX directories, classic checkpoints (`.ckpt`/`.pth`/`.pt`/`.onnx`), Strata `.strata` containers, and interrupted downloads (`.part`/`.incomplete`) tracked as partial records
 - FSEvents auto-rescan when model directories change
 - Storage quota notifications, launch at login
 - Export CSV / JSON, share a styled HTML report
