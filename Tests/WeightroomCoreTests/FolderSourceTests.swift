@@ -339,6 +339,56 @@ import Foundation
     #expect(record.status.isComplete)
 }
 
+@Test func folderSourceFindsCheckpointFiles() throws {
+    // ComfyUI/SD ecosystem: classic single-file weights, opaque records.
+    let dir = try makeTempDir("fsckpt")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(count: 2048).write(to: dir.appendingPathComponent("sd15.ckpt"))
+    try Data(count: 1024).write(to: dir.appendingPathComponent("detector.onnx"))
+    try Data(count: 512).write(to: dir.appendingPathComponent("eva02.pt"))
+
+    let records = try FolderSource.scan(folder: dir)
+
+    #expect(records.count == 3)
+    #expect(records.allSatisfy { $0.format == .unknown })
+    #expect(records.allSatisfy { $0.status.isComplete })
+    #expect(records.allSatisfy { $0.id.hasPrefix("file:") })
+    #expect(Set(records.map(\.displayName)) == ["sd15", "detector", "eva02"])
+}
+
+@Test func folderSourceCountsCheckpointsInsideClaimedDirectory() throws {
+    let root = try makeTempDir("fsckptdir")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let modelDir = root.appendingPathComponent("clip-model", isDirectory: true)
+    try FileManager.default.createDirectory(at: modelDir, withIntermediateDirectories: true)
+    try minimalSafetensorsData().write(to: modelDir.appendingPathComponent("model.safetensors"))
+    try Data(count: 300).write(to: modelDir.appendingPathComponent("extra_weights.pth"))
+    try Data("""
+    {"model_type": "testarch"}
+    """.utf8).write(to: modelDir.appendingPathComponent("config.json"))
+
+    let records = try FolderSource.scan(folder: root)
+
+    #expect(records.count == 1)
+    let record = try #require(records.first)
+    #expect(record.id.hasPrefix("dir:"))
+    #expect(record.files.count == 2) // safetensors shard + .pth sibling
+}
+
+@Test func folderSourceFindsIncompleteCheckpoint() throws {
+    let dir = try makeTempDir("fsckptpart")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(count: 4096).write(to: dir.appendingPathComponent("download.ckpt.incomplete"))
+
+    let records = try FolderSource.scan(folder: dir)
+
+    #expect(records.count == 1)
+    let record = try #require(records.first)
+    #expect(record.id.hasPrefix("partial:"))
+    #expect(record.format == .unknown)
+    if case .partial = record.status {} else { Issue.record("expected partial status") }
+}
+
 @Test func partialBaseURLExtensionDetection() throws {
     let dir = URL(fileURLWithPath: "/tmp/store")
     #expect(FolderSource.partialBaseURL(for: dir.appendingPathComponent("model.gguf.part"))?.pathExtension == "gguf")

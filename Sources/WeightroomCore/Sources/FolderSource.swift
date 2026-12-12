@@ -88,6 +88,8 @@ public struct FolderSourceRegistry: Codable, Sendable {
 ///   (`-00001-of-00002.gguf`) group into a single record.
 /// - `*.strata` files become one record each (id `file:<path>`, format
 ///   `.unknown`); complete only when the sibling `<name>.done` marker exists.
+/// - Classic checkpoints (`*.ckpt`, `*.pth`, `*.pt`, `*.onnx` — the
+///   ComfyUI/stable-diffusion ecosystem) become one opaque record each.
 /// - A directory containing `*.safetensors` or `*.npz` (with or without
 ///   `config.json`) becomes one record for the whole directory
 ///   (id `dir:<path>`), covering both transformers and MLX layouts.
@@ -102,7 +104,20 @@ public enum FolderSource {
     static let maxDepth = 6
 
     /// Weight-file extensions we recognize.
-    static let weightExtensions: Set<String> = ["gguf", "safetensors", "npz", "strata"]
+    static let weightExtensions: Set<String> = [
+        "gguf", "safetensors", "npz", "strata",
+        "ckpt", "pth", "pt", "onnx",
+    ]
+
+    /// Extensions that become one record each instead of being claimed
+    /// through their containing directory.
+    static let standaloneWeightExtensions: Set<String> = [
+        "gguf", "strata", "ckpt", "pth", "pt", "onnx",
+    ]
+
+    /// Opaque single-file checkpoint formats: no parseable header, no
+    /// completion marker — presence means complete.
+    static let opaqueCheckpointExtensions: Set<String> = ["ckpt", "pth", "pt", "onnx"]
 
     /// Filename suffixes marking an interrupted download of a weight file.
     static let partialSuffixes = ["incomplete", "part"]
@@ -181,7 +196,7 @@ public enum FolderSource {
                     }
                     let ext = item.pathExtension.lowercased()
                     guard weightExtensions.contains(ext) else { continue }
-                    if ext == "gguf" || ext == "strata" {
+                    if standaloneWeightExtensions.contains(ext) {
                         standaloneWeightFiles.append(item)
                     }
                     // safetensors/npz files are only claimed via their directory.
@@ -237,6 +252,16 @@ public enum FolderSource {
                 let resolved = PathResolution.fullyResolved(strata)
                 if claimedFiles.contains(resolved.path) { continue }
                 if let record = try? strataRecord(for: strata) {
+                    records.append(record)
+                }
+            }
+
+            // Classic checkpoints (.ckpt/.pth/.pt/.onnx): opaque single files.
+            for checkpoint in standaloneWeightFiles
+                where opaqueCheckpointExtensions.contains(checkpoint.pathExtension.lowercased()) {
+                let resolved = PathResolution.fullyResolved(checkpoint)
+                if claimedFiles.contains(resolved.path) { continue }
+                if let record = try? checkpointRecord(for: checkpoint) {
                     records.append(record)
                 }
             }
@@ -424,6 +449,33 @@ public enum FolderSource {
             paramLabel: NameNormalizer.paramLabel(fromName: fileName),
             familyKey: NameNormalizer.familyKey(fromName: fileName),
             status: status,
+            files: [fileRef(for: resolved, stats: stats)],
+            exclusiveBytes: stats.allocatedSize,
+            totalBytes: stats.allocatedSize,
+            rootPath: resolved,
+            modifiedAt: stats.modifiedAt,
+            rawMetadata: [:]
+        )
+    }
+
+    /// Record for classic single-file checkpoints (.ckpt/.pth/.pt/.onnx —
+    /// the ComfyUI/stable-diffusion ecosystem). Opaque: no header parsing,
+    /// no completion marker convention — presence means complete.
+    static func checkpointRecord(for url: URL) throws -> ModelRecord {
+        let resolved = PathResolution.fullyResolved(url)
+        guard let stats = DiskUsage.stats(for: resolved) else {
+            throw FolderError.notADirectory(resolved)
+        }
+        let fileName = resolved.deletingPathExtension().lastPathComponent
+
+        return ModelRecord(
+            id: "file:\(resolved.path)",
+            source: .folder,
+            displayName: fileName,
+            format: .unknown,
+            paramLabel: NameNormalizer.paramLabel(fromName: fileName),
+            familyKey: NameNormalizer.familyKey(fromName: fileName),
+            status: .complete,
             files: [fileRef(for: resolved, stats: stats)],
             exclusiveBytes: stats.allocatedSize,
             totalBytes: stats.allocatedSize,
