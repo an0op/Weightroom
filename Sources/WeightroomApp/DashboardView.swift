@@ -195,6 +195,7 @@ struct DashboardView: View {
             }
         }
         .card()
+        .help("Immediately reclaimable: problem models + orphaned Xet blobs. Byte-identical duplicates are counted separately in the Duplicates sheet.")
     }
 
     private var reclaimDetail: String {
@@ -205,7 +206,16 @@ struct DashboardView: View {
         if let orphans = store.xetOrphans, orphans.fileCount > 0 {
             parts.append("\(orphans.fileCount) orphaned blob\(orphans.fileCount == 1 ? "" : "s") (\(SizeFormat.string(orphans.totalBytes)))")
         }
-        return parts.isEmpty ? "Nothing to clean — library is healthy." : parts.joined(separator: " · ")
+        let core = parts.isEmpty ? "Nothing to clean — library is healthy." : parts.joined(separator: " · ")
+        // Duplicates are valid models with redundant copies — reclaiming them
+        // needs a keep/dup decision, so they are never folded into the big
+        // number (which Clean Up deletes without questions). Surface them as
+        // a separate clause once a duplicate scan has run.
+        if !store.duplicateGroups.isEmpty {
+            let wasted = store.duplicateGroups.reduce(Int64(0)) { $0 + $1.wastedBytes }
+            return core + " · \(store.duplicateGroups.count) duplicate group\(store.duplicateGroups.count == 1 ? "" : "s") (\(SizeFormat.string(wasted))) — see Duplicates"
+        }
+        return core + " · run Duplicates to count byte-identical copies"
     }
 
     // MARK: Storage timeline
