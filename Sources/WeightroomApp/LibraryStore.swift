@@ -528,10 +528,10 @@ final class LibraryStore {
         pollDownloads()
     }
 
-    func addHFModel(repo: String) async {
+    func addHFModel(repo: String, files: [String]? = nil) async {
         let trimmed = repo.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        await DownloadManager.shared.enqueueHFDownload(repo: trimmed)
+        await DownloadManager.shared.enqueueHFDownload(repo: trimmed, files: files)
         await refreshDownloadState()
         pollDownloads()
     }

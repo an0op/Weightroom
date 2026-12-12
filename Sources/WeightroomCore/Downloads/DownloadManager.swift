@@ -77,11 +77,28 @@ public actor DownloadManager {
         pump()
     }
 
-    public func enqueueHFDownload(repo: String) {
-        let id = "hf:\(repo)"
+    public func enqueueHFDownload(repo: String, files: [String]? = nil) {
+        let selected = (files ?? [])
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let id: String
+        let title: String
+        if selected.isEmpty {
+            id = "hf:\(repo)"
+            title = repo
+        } else {
+            // Deterministic id: the same selection dedupes, a different
+            // selection of the same repo is a distinct task.
+            id = "hf:\(repo)#\(selected.sorted().joined(separator: "+"))"
+            title = selected.count == 1
+                ? "\(repo) — \((selected[0] as NSString).lastPathComponent)"
+                : "\(repo) — \(selected.count) files"
+        }
         guard states[id]?.isActive != true else { return }
-        states[id] = DownloadTaskState(id: id, title: repo, kind: .huggingFace, status: .queued)
-        queue.append((id: id, run: { [self] in await runHFDownload(repo: repo, taskID: id) }))
+        states[id] = DownloadTaskState(id: id, title: title, kind: .huggingFace, status: .queued)
+        queue.append((id: id, run: { [self] in
+            await runHFDownload(repo: repo, files: selected.isEmpty ? nil : selected, taskID: id)
+        }))
         pump()
     }
 
@@ -302,7 +319,8 @@ public actor DownloadManager {
     }
 
     /// Total size of a repo's files from the HF tree API, or nil on failure.
-    public static func fetchRepoTotalSize(repo: String) async -> Int64? {
+    /// When `files` is given, only those paths are summed (variant-level downloads).
+    public static func fetchRepoTotalSize(repo: String, files: [String]? = nil) async -> Int64? {
         let urlString = "https://huggingface.co/api/models/\(repo)/tree/main?recursive=1"
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
@@ -312,9 +330,11 @@ public actor DownloadManager {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let entries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
             else { return nil }
+            let wanted = files.map { Set($0) }
             var total: Int64 = 0
             for entry in entries {
                 guard (entry["type"] as? String) == "file" else { continue }
+                if let wanted, let path = entry["path"] as? String, !wanted.contains(path) { continue }
                 if let size = entry["size"] as? Int {
                     total += Int64(size)
                 }
@@ -367,14 +387,14 @@ public actor DownloadManager {
         return total
     }
 
-    private func runHFDownload(repo: String, taskID: String) async {
+    private func runHFDownload(repo: String, files: [String]?, taskID: String) async {
         guard let hfBin = Self.findHFCLI() else {
             setStatus(taskID, .failed(reason: "The `hf` CLI was not found. Install it with: pip install -U 'huggingface_hub[cli]'"))
             return
         }
 
         let hubRoot = ModelPaths.hfHubRoot
-        let totalBytes = await Self.fetchRepoTotalSize(repo: repo)
+        let totalBytes = await Self.fetchRepoTotalSize(repo: repo, files: files)
         let startTime = Date()
 
         // Merge stdout/stderr into a temp file (avoids pipe deadlocks).
@@ -382,13 +402,25 @@ public actor DownloadManager {
             .appendingPathComponent("wr-hf-log-\(UUID().uuidString)")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: hfBin)
-        process.arguments = ["download", repo, "--cache-dir", hubRoot.path]
-        process.environment = ProcessInfo.processInfo.environment.merging([
+        var arguments = ["download", repo]
+        if let files, !files.isEmpty {
+            arguments.append(contentsOf: files)
+        }
+        arguments += ["--cache-dir", hubRoot.path]
+
+        var environment = ProcessInfo.processInfo.environment.merging([
             "HF_HUB_DISABLE_PROGRESS_BARS": "1",
             "HF_XET_HIGH_PERFORMANCE": "1",
         ]) { _, new in new }
+        // Gated repos need auth; the token lives only in the Keychain.
+        if let token = HFTokenStore.read(), !token.isEmpty {
+            environment["HF_TOKEN"] = token
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: hfBin)
+        process.arguments = arguments
+        process.environment = environment
         do {
             let handle = try FileHandle(forWritingTo: logURL)
             process.standardOutput = handle

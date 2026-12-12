@@ -10,6 +10,7 @@ struct AddModelSheet: View {
     @State private var ollamaName = ""
     @State private var hfRepo = ""
     @State private var bulkList = ""
+    @State private var showVariantBrowser = false
 
     var body: some View {
         @Bindable var store = store
@@ -51,6 +52,11 @@ struct AddModelSheet: View {
                         .onSubmit { submitHF() }
                     Button("Download") { submitHF() }
                         .disabled(hfRepo.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                HStack {
+                    Button("Browse all variants…") { showVariantBrowser = true }
+                        .font(.caption)
+                    Spacer()
                 }
                 Text("Downloads use the hf CLI into the standard HF cache.")
                     .font(.caption)
@@ -147,6 +153,9 @@ struct AddModelSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+        .sheet(isPresented: $showVariantBrowser) {
+            VariantBrowserSheet()
+        }
         .task {
             await store.checkOllamaDaemon()
             await store.refreshDownloadState()
