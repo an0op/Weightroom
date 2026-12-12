@@ -26,5 +26,9 @@
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
 	<false/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/an0op/Weightroom/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>B2iyVL0iBNeBZRKk/C1IUI0mtnQgq0ItK7+2aLHip+8=</string>
 </dict>
 </plist>

@@ -324,6 +324,7 @@ final class LibraryStore {
     func rescan() async {
         phase = .scanning
         scanError = nil
+        DiagnosticsLog.shared.record("scan", "Scan started")
 
         async let ollamaTask = OllamaSource().scan()
         async let hfTask = HFCacheSource().scan()
@@ -377,6 +378,8 @@ final class LibraryStore {
             volumeFreeBytes: volumeFreeBytes,
             recordCount: fresh.count
         ))
+
+        DiagnosticsLog.shared.record("scan", "Scan finished: \(fresh.count) models, \(SizeFormat.string(fresh.reduce(0) { $0 + $1.exclusiveBytes })) exclusive, \(errors.count) errors")
 
         // Quota / free-space notifications.
         checkQuotaAlerts()
@@ -463,7 +466,9 @@ final class LibraryStore {
         removing = true
         let useTrash = removeUseTrash
         let removedIDs = Set(removalRecords.map(\.id))
+        DiagnosticsLog.shared.record("removal", "Removal started: \(removalRecords.count) models, \(plan.deletePaths.count) paths, \(SizeFormat.string(plan.bytesFreed)), useTrash=\(useTrash)")
         let report = await RemovalExecutor.execute(plan: plan, useTrash: useTrash)
+        DiagnosticsLog.shared.record("removal", "Removal finished: \(report.deletedPaths.count) deleted, \(report.failed.count) failed, \(SizeFormat.string(report.bytesFreed)) reclaimed")
         lastReport = report
         removing = false
         cancelRemoval()
@@ -611,7 +616,10 @@ final class LibraryStore {
             }
         }
 
-        for request in requests { center.add(request) }
+        for request in requests {
+            center.add(request)
+            DiagnosticsLog.shared.record("quota", "Alert fired: \(request.identifier)")
+        }
     }
 
     // MARK: Store discovery

@@ -26,6 +26,7 @@ public enum RemovalExecutor {
                 }
                 .map(\.element)
 
+            DiagnosticsLog.shared.record("removal", "Executor starting: \(sorted.count) paths, useTrash=\(useTrash)")
             for url in sorted {
                 // Measure BEFORE deletion — stats are gone afterwards.
                 var sizeBefore: Int64 = 0
@@ -47,8 +48,10 @@ public enum RemovalExecutor {
                     }
                     report.deletedPaths.append(url)
                     report.bytesFreed += sizeBefore
+                    DiagnosticsLog.shared.record("removal", "\(useTrash ? "Trashed" : "Deleted") \(url.path) (\(SizeFormat.string(sizeBefore)))")
                 } catch {
                     report.failed.append((url, error.localizedDescription))
+                    DiagnosticsLog.shared.record("removal", "FAILED \(url.path): \(error.localizedDescription)")
                 }
             }
             return report

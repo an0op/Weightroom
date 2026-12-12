@@ -121,6 +121,16 @@ public actor DownloadManager {
 
     private func setStatus(_ id: String, _ status: DownloadTaskState.Status) {
         guard let existing = states[id] else { return }
+        switch status {
+        case .completed:
+            DiagnosticsLog.shared.record("download", "Completed: \(existing.title)")
+        case .failed(let reason):
+            DiagnosticsLog.shared.record("download", "Failed: \(existing.title) — \(reason)")
+        case .cancelled:
+            DiagnosticsLog.shared.record("download", "Cancelled: \(existing.title)")
+        case .queued, .running:
+            break
+        }
         states[id] = DownloadTaskState(
             id: existing.id, title: existing.title, kind: existing.kind,
             status: status, updatedAt: Date()

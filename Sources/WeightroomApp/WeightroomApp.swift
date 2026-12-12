@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import WeightroomCore
+import Sparkle
 
 extension Notification.Name {
     /// Posted by SourceWatcher when watched model directories change.
@@ -11,6 +12,18 @@ extension Notification.Name {
 struct WeightroomApp: App {
     @State private var store = LibraryStore()
     @State private var watcher: SourceWatcher?
+
+    /// Sparkle updater: checks at launch (per user defaults) and provides
+    /// the standard update UI via the "Check for Updates…" menu command.
+    private let updaterController = SPUStandardUpdaterController(
+        startingUpdater: true,
+        updaterDelegate: nil,
+        userDriverDelegate: nil
+    )
+
+    init() {
+        DiagnosticsLog.shared.record("app", "Weightroom \(AppInfo.shortVersion) launched (build \(AppInfo.build))")
+    }
 
     var body: some Scene {
         WindowGroup("Weightroom") {
@@ -25,6 +38,16 @@ struct WeightroomApp: App {
                 }
         }
         .defaultSize(width: 1240, height: 740)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Weightroom") {
+                    AboutWindow.show()
+                }
+                Button("Check for Updates…") {
+                    updaterController.checkForUpdates(nil)
+                }
+            }
+        }
 
         MenuBarExtra {
             MenuBarContent()
@@ -212,6 +235,9 @@ struct MenuBarContent: View {
             HStack {
                 Text("Weightroom")
                     .font(.headline)
+                Text("v\(AppInfo.shortVersion)")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textSecondary)
                 Spacer()
                 if store.phase == .scanning {
                     ProgressView().controlSize(.small)

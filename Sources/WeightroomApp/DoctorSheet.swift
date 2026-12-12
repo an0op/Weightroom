@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import WeightroomCore
 
 /// "Doctor" sheet: system health checks plus per-model run-parameter advice
@@ -47,6 +48,9 @@ struct DoctorSheet: View {
                     Task { await store.runDoctor() }
                 }
                 .disabled(store.runningDoctor)
+                Button("Export diagnostics…") {
+                    exportDiagnostics()
+                }
                 Spacer()
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.escape, modifiers: [])
@@ -230,5 +234,26 @@ struct DoctorSheet: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(string, forType: .string)
+    }
+
+    /// Save the in-memory diagnostics ring buffer to a text file for support.
+    private func exportDiagnostics() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        let day = Date().formatted(.iso8601.year().month().day())
+        panel.nameFieldStringValue = "Weightroom-diagnostics-\(day).txt"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try DiagnosticsLog.shared.exportText(appVersion: AppInfo.shortVersion)
+                    .write(to: url, atomically: true, encoding: .utf8)
+                DiagnosticsLog.shared.record("doctor", "Diagnostics exported to \(url.path)")
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Could not write diagnostics"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
     }
 }
