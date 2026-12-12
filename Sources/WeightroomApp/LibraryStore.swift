@@ -528,6 +528,74 @@ final class LibraryStore {
         pollDownloads()
     }
 
+    // MARK: Ferry transfers (SD / external drives)
+
+    /// Volumes currently eligible as transfer targets.
+    var externalVolumes: [ExternalVolume] = []
+    /// Live ferry task states (polled while active).
+    var transferTasks: [TransferTaskState] = []
+    private var transferPollTask: Task<Void, Never>?
+
+    /// Rescans mounted volumes; cancels tasks whose volume vanished.
+    func refreshVolumes() {
+        externalVolumes = ExternalVolumes.scan()
+        let present = Set(externalVolumes.map(\.id))
+        for task in transferTasks where task.isActive && !present.contains(task.id) {
+            TransferEngine.shared.cancel(task.id)
+        }
+    }
+
+    func refreshTransferState() {
+        transferTasks = TransferEngine.shared.snapshot()
+    }
+
+    /// Polls the engine while anything is queued/running (mirrors
+    /// `pollDownloads`; no rescan needed — ferrying doesn't touch the library).
+    func pollTransfers() {
+        guard transferPollTask == nil else { return }
+        transferPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let snapshot = TransferEngine.shared.snapshot()
+                self.transferTasks = snapshot
+                if snapshot.contains(where: { $0.isActive }) {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                } else {
+                    self.transferPollTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    /// Plans + enqueues a ferry for the given records. Returns the plan's
+    /// volume id on success, nil when nothing was transferable.
+    @discardableResult
+    func ferry(_ records: [ModelRecord], to volume: ExternalVolume) -> String? {
+        guard let plan = TransferPlanner.plan(records: records, volume: volume) else {
+            return nil
+        }
+        do {
+            try TransferEngine.shared.enqueue(plan)
+        } catch {
+            // Gate failures (space/already-running) surface via the task list
+            // on next refresh; nothing to do here.
+        }
+        refreshTransferState()
+        pollTransfers()
+        return plan.volume.id
+    }
+
+    func cancelTransfer(_ id: String) {
+        TransferEngine.shared.cancel(id)
+        refreshTransferState()
+    }
+
+    func dismissTransfer(_ id: String) {
+        TransferEngine.shared.dismiss(id)
+        refreshTransferState()
+    }
+
     func addHFModel(repo: String, files: [String]? = nil) async {
         let trimmed = repo.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
