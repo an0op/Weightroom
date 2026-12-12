@@ -43,11 +43,14 @@ public struct GGUFHeader: Sendable {
 }
 
 /// Mapping of `general.file_type` enum values to quantization labels.
-/// Values beyond 22 are not covered here; fall back to filename heuristics.
+/// Canonical source: llama.cpp `LlamaFileType` (gguf-py/gguf/constants.py,
+/// mirroring llama_ftype in llama.h). Values 4–6 and 33–35 were removed
+/// upstream; GUESSED (1024) returns nil so callers fall back to filename
+/// heuristics. Verified against real files on disk: 17 ↔ Q5_K_M, 20 ↔ IQ2_XS.
 public enum GGUFFileType {
     public static func quantLabel(for n: UInt32) -> String? {
         switch n {
-        case 0: return "F32"
+        case 0: return "F32"        // ALL_F32
         case 1: return "F16"
         case 2: return "Q4_0"
         case 3: return "Q4_1"
@@ -55,19 +58,35 @@ public enum GGUFFileType {
         case 8: return "Q5_0"
         case 9: return "Q5_1"
         case 10: return "Q2_K"
-        case 11: return "Q2_K_S"
-        case 12: return "IQ3_XXS"
-        case 13: return "IQ1_S"
-        case 14: return "IQ2_XS"
-        case 15: return "Q3_K_S"
-        case 16: return "Q3_K"
-        case 17: return "Q3_K_M"
-        case 18: return "Q3_K_L"
-        case 19: return "IQ2_M"
-        case 20: return "Q4_K_S"
-        case 21: return "Q4_K"
-        case 22: return "Q4_K_M"
-        default: return nil
+        case 11: return "Q3_K_S"
+        case 12: return "Q3_K_M"
+        case 13: return "Q3_K_L"
+        case 14: return "Q4_K_S"
+        case 15: return "Q4_K_M"
+        case 16: return "Q5_K_S"
+        case 17: return "Q5_K_M"
+        case 18: return "Q6_K"
+        case 19: return "IQ2_XXS"
+        case 20: return "IQ2_XS"
+        case 21: return "Q2_K_S"
+        case 22: return "IQ3_XS"
+        case 23: return "IQ3_XXS"
+        case 24: return "IQ1_S"
+        case 25: return "IQ4_NL"
+        case 26: return "IQ3_S"
+        case 27: return "IQ3_M"
+        case 28: return "IQ2_S"
+        case 29: return "IQ2_M"
+        case 30: return "IQ4_XS"
+        case 31: return "IQ1_M"
+        case 32: return "BF16"
+        case 36: return "TQ1_0"
+        case 37: return "TQ2_0"
+        case 38: return "MXFP4_MOE"
+        case 39: return "NVFP4"
+        case 40: return "Q1_0"
+        case 41: return "Q2_0"
+        default: return nil // removed types, GUESSED (1024), unknowns
         }
     }
 }

@@ -69,7 +69,12 @@ func ggufString(_ s: String) -> Data {
     #expect(header.architecture == "testarch")
     #expect(header.sizeLabel == "7B")
     #expect(header.fileType == 22)
-    #expect(GGUFFileType.quantLabel(for: 22) == "Q4_K_M")
+    // Canonical LlamaFileType anchors — including the two values verified
+    // against real files on disk (Q5_K_M repo, IQ2_XS repo).
+    #expect(GGUFFileType.quantLabel(for: 22) == "IQ3_XS")
+    #expect(GGUFFileType.quantLabel(for: 17) == "Q5_K_M")
+    #expect(GGUFFileType.quantLabel(for: 20) == "IQ2_XS")
+    #expect(GGUFFileType.quantLabel(for: 1024) == nil) // GUESSED → filename fallback
     #expect(header.contextLength == 4096)
     #expect(header.tensorParamCount == 20_050)
     #expect(header.allKVs["add_bos_token"] == "true")

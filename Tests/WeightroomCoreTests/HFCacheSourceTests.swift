@@ -212,7 +212,7 @@ import Foundation
     #expect(rec.files.count == 2)
     #expect(rec.status.isComplete)
     #expect(rec.totalBytes == (DiskUsage.stats(for: g1)?.allocatedSize ?? 0) + (DiskUsage.stats(for: g2)?.allocatedSize ?? 0))
-    #expect(rec.quant?.label == "Q4_K_M") // minimalGGUFData file_type 22
+    #expect(rec.quant?.label == "IQ3_XS") // minimalGGUFData file_type 22 (canonical)
 }
 
 /// Pure grouping: split parts group by directory+prefix; plain quants stay singles.

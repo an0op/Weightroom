@@ -58,7 +58,7 @@ func makeTempDir(_ prefix: String) throws -> URL {
     #expect(record.source == .folder)
     #expect(record.format == .gguf)
     #expect(record.displayName == "mymodel")
-    #expect(record.quant?.label == "Q4_K_M")   // file_type 22
+    #expect(record.quant?.label == "IQ3_XS")   // file_type 22 (canonical LlamaFileType)
     #expect(record.status.isComplete)
     #expect(record.totalBytes > 0)
     #expect(record.files.count == 1)
