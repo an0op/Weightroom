@@ -4,7 +4,7 @@ import CryptoKit
 // MARK: - State types
 
 /// Per-file progress within a ferry task.
-public struct TransferFileState: Sendable, Identifiable, Equatable {
+public struct TransferFileState: Sendable, Identifiable, Equatable, Codable {
     public enum Status: String, Codable, Sendable {
         case queued, copying, done, skipped, failed, cancelled
     }
@@ -23,7 +23,7 @@ public struct TransferFileState: Sendable, Identifiable, Equatable {
 /// Mirrors `DownloadTaskState`'s contract (singleton + polled snapshot) so
 /// LibraryStore's existing polling loop drives both. Lock-based (not actor)
 /// because progress updates arrive per-chunk, far hotter than downloads.
-public struct TransferTaskState: Sendable, Identifiable, Equatable {
+public struct TransferTaskState: Sendable, Identifiable, Equatable, Codable {
     public enum Status: String, Codable, Sendable {
         case queued, copying, done, failed, cancelled
     }

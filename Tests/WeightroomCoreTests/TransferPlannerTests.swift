@@ -106,6 +106,20 @@ struct TransferPlannerTests {
         #expect(!TransferPlanner.isSHA256Name("model.safetensors"))
     }
 
+    @Test func ollamaPrefixedBlobNamesAreRecognized() {
+        // On-disk ollama blobs: sha256-<64hex>
+        let hex64 = String(repeating: "ab", count: 32)
+        let prefixed = "sha256-\(hex64)"
+        #expect(TransferPlanner.isSHA256Name(prefixed))
+        #expect(TransferPlanner.expectedDigest(from: prefixed) == hex64)
+        #expect(TransferPlanner.expectedDigest(from: hex64) == hex64)
+        // Wrong lengths / non-hex after the prefix → no verification.
+        #expect(!TransferPlanner.isSHA256Name("sha256-\(hex64)0"))
+        #expect(!TransferPlanner.isSHA256Name("sha256-zzz"))
+        #expect(!TransferPlanner.isSHA256Name("SHA256-\(hex64)"))
+        #expect(TransferPlanner.expectedDigest(from: "sha256-zzz") == nil)
+    }
+
     // MARK: - plan()
 
     @Test func planCountsSharedFilesOnce() {
@@ -198,5 +212,95 @@ struct TransferPlannerTests {
         #expect(TransferPlanner.relativePath(of: URL(fileURLWithPath: "/tmp/root/a/b"), under: root) == "a/b")
         #expect(TransferPlanner.relativePath(of: URL(fileURLWithPath: "/tmp/other/a"), under: root) == nil)
         #expect(TransferPlanner.relativePath(of: URL(fileURLWithPath: "/tmp/rootx/a"), under: root) == nil)
+    }
+
+    // MARK: - Ollama manifests
+
+    private func tempManifest(name: String, contents: String = "{\"schemaVersion\":2}") throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wr-manifest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    @Test func ollamaManifestIncludedInPlan() throws {
+        let manifest = try tempManifest(name: "latest")
+        let blob = file("/tmp/wr-test-ollama/blobs/sha256-aaa", 4_000)
+        let rec = ModelRecord(
+            id: "ollama:nomic-embed-text:latest", source: .ollama,
+            displayName: "nomic-embed-text:latest", format: .ollamaGGUF,
+            quant: nil, familyKey: "nomic", status: .complete,
+            files: [blob], exclusiveBytes: 4_000, totalBytes: 4_000,
+            rootPath: manifest, modifiedAt: Date()
+        )
+        let plan = TransferPlanner.plan(records: [rec], volume: volume(),
+                                        ollamaRoot: ollamaRoot, hfRoot: hfRoot)
+        #expect(plan != nil)
+        // Manifest + blob = 2 unique legs.
+        #expect(plan!.uniqueFiles.count == 2)
+        let manifestLeg = plan!.uniqueFiles.first { $0.source == manifest }
+        #expect(manifestLeg != nil)
+        #expect(manifestLeg!.destination.path
+                == "/Volumes/FERRY/Weightroom Ferry/models/nomic-embed-text-latest/latest")
+        // Manifest bytes count toward the total.
+        #expect(plan!.totalBytes == 4_000 + manifestLeg!.bytes)
+    }
+
+    @Test func ollamaManifestLandsUnderOllamaRootWhenInTree() throws {
+        // Manifest inside the ollama tree → mirrors to ollama/manifests/...
+        let modelsRoot = URL(fileURLWithPath: "/tmp/wr-test-ollama")
+        let manifestDir = modelsRoot
+            .appendingPathComponent("manifests/registry.ollama.ai/library/nomic-embed-text", isDirectory: true)
+        try FileManager.default.createDirectory(at: manifestDir, withIntermediateDirectories: true)
+        let manifest = manifestDir.appendingPathComponent("latest")
+        try "{\"schemaVersion\":2}".write(to: manifest, atomically: true, encoding: .utf8)
+
+        let rec = ModelRecord(
+            id: "ollama:nomic-embed-text:latest", source: .ollama,
+            displayName: "nomic-embed-text:latest", format: .ollamaGGUF,
+            quant: nil, familyKey: "nomic", status: .complete,
+            files: [], exclusiveBytes: 0, totalBytes: 0,
+            rootPath: manifest, modifiedAt: Date()
+        )
+        let plan = TransferPlanner.plan(records: [rec], volume: volume(),
+                                        ollamaRoot: ollamaRoot, hfRoot: hfRoot)
+        #expect(plan != nil)
+        #expect(plan!.uniqueFiles.first?.destination.path
+                == "/Volumes/FERRY/Weightroom Ferry/ollama/manifests/registry.ollama.ai/library/nomic-embed-text/latest")
+    }
+
+    @Test func missingManifestIsSkippedGracefully() {
+        let rec = ModelRecord(
+            id: "ollama:ghost:latest", source: .ollama,
+            displayName: "ghost:latest", format: .ollamaGGUF,
+            quant: nil, familyKey: "ghost", status: .complete,
+            files: [file("/tmp/wr-test-ollama/blobs/sha256-bbb", 100)],
+            exclusiveBytes: 100, totalBytes: 100,
+            rootPath: URL(fileURLWithPath: "/tmp/definitely-not-here/latest"),
+            modifiedAt: Date()
+        )
+        let plan = TransferPlanner.plan(records: [rec], volume: volume(),
+                                        ollamaRoot: ollamaRoot, hfRoot: hfRoot)
+        #expect(plan != nil)
+        #expect(plan!.uniqueFiles.count == 1) // blob only
+    }
+
+    @Test func folderRecordsNeverGetManifests() throws {
+        let fake = try tempManifest(name: "stray.json")
+        let rec = record(name: "Folder Model", source: .folder,
+                         files: [file("/tmp/folder-model/weights.bin", 500)])
+        // Point a folder record's rootPath at a real file — resolver must ignore it.
+        let recWithRoot = ModelRecord(
+            id: rec.id, source: rec.source, displayName: rec.displayName,
+            format: rec.format, quant: rec.quant, familyKey: rec.familyKey,
+            status: rec.status, files: rec.files,
+            exclusiveBytes: rec.exclusiveBytes, totalBytes: rec.totalBytes,
+            rootPath: fake, modifiedAt: rec.modifiedAt
+        )
+        let plan = TransferPlanner.plan(records: [recWithRoot], volume: volume())
+        #expect(plan != nil)
+        #expect(plan!.uniqueFiles.count == 1)
     }
 }

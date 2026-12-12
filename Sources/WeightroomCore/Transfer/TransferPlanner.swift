@@ -64,28 +64,35 @@ public enum TransferPlanner {
     public static func plan(records: [ModelRecord],
                             volume: ExternalVolume,
                             ollamaRoot: URL = ModelPaths.ollamaModelsRoot,
-                            hfRoot: URL = ModelPaths.hfHubRoot) -> TransferPlan? {
+                            hfRoot: URL = ModelPaths.hfHubRoot,
+                            manifestResolver: ((ModelRecord) -> FileRef?) = resolveManifestFile) -> TransferPlan? {
         let volumeRoot = volume.url.appendingPathComponent(rootDirName, isDirectory: true)
         var recordItems: [TransferRecordItem] = []
         var uniqueFiles: [TransferFileItem] = []
         var seenLegs: Set<String> = []
 
         for record in records {
+            var recordFiles = record.files
+            // Ollama records: the manifest file (rootPath) is part of the model —
+            // without it the ferried store can't resolve model:tag.
+            if record.source == .ollama, let manifest = manifestResolver(record) {
+                recordFiles.insert(manifest, at: 0)
+            }
             var files: [TransferFileItem] = []
-            for file in record.files {
+            for file in recordFiles {
                 let dest = destinationURL(for: file, record: record,
                                           volumeRoot: volumeRoot,
                                           ollamaRoot: ollamaRoot, hfRoot: hfRoot)
                 let name = dest.lastPathComponent
-                let blob = isSHA256Name(name)
+                let digest = expectedDigest(from: name)
                 let item = TransferFileItem(
                     id: dest.path,
                     recordID: record.id,
                     source: file.path,
                     destination: dest,
                     bytes: file.logicalSize,
-                    isOllamaBlob: blob,
-                    expectedSHA256: blob ? name : nil
+                    isOllamaBlob: digest != nil,
+                    expectedSHA256: digest
                 )
                 files.append(item)
                 // Dedupe by (source, destination) leg: the same file shared by
@@ -165,10 +172,37 @@ public enum TransferPlanner {
         return cleaned.isEmpty ? "model" : cleaned
     }
 
-    /// A 64-char lowercase/uppercase hex string (Ollama blob naming).
+    /// Extracts the digest from an Ollama blob filename.
+    ///
+    /// On-disk blobs are named `sha256-<64hex>` (older stores also use bare
+    /// `<64hex>`); anything else returns nil (no verification possible).
+    public static func expectedDigest(from name: String) -> String? {
+        if name.count == 64, name.allSatisfy({ $0.isHexDigit }) { return name }
+        if name.hasPrefix("sha256-") {
+            let hex = name.dropFirst(7)
+            if hex.count == 64, hex.allSatisfy({ $0.isHexDigit }) { return String(hex) }
+        }
+        return nil
+    }
+
+    /// True when the filename carries its own SHA-256 digest.
     public static func isSHA256Name(_ name: String) -> Bool {
-        guard name.count == 64 else { return false }
-        return name.allSatisfy { $0.isHexDigit }
+        expectedDigest(from: name) != nil
+    }
+
+    /// Builds a FileRef for an ollama record's manifest file (record.rootPath).
+    /// Returns nil when the manifest is missing or not a regular file —
+    /// the ferry then carries blobs only (still restorable, just not
+    /// model:tag-resolvable).
+    public static func resolveManifestFile(_ record: ModelRecord) -> FileRef? {
+        guard record.source == .ollama else { return nil }
+        let url = record.rootPath
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+              !isDir.boolValue,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int64 else { return nil }
+        return FileRef(path: url, logicalSize: size, allocatedSize: size)
     }
 
     /// README written to the volume root — tells the next machine how to use it.

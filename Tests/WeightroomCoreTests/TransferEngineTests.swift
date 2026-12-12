@@ -117,7 +117,8 @@ struct TransferEngineTests {
         let ollamaRoot = box.root.appendingPathComponent("ollama", isDirectory: true)
         let blobsDir = ollamaRoot.appendingPathComponent("blobs", isDirectory: true)
         try FileManager.default.createDirectory(at: blobsDir, withIntermediateDirectories: true)
-        let blobURL = blobsDir.appendingPathComponent(digest)
+        // Real-world ollama naming: sha256-<hex>
+        let blobURL = blobsDir.appendingPathComponent("sha256-\(digest)")
         try content.write(to: blobURL)
 
         let rec = ModelRecord(id: "o1", source: .ollama, displayName: "llama3",
@@ -141,7 +142,7 @@ struct TransferEngineTests {
         let box = Sandbox(testName: "sha-bad")
         defer { box.cleanup() }
 
-        let wrongDigest = String(repeating: "de", count: 32) // 64 hex, won't match
+        let wrongDigest = "sha256-" + String(repeating: "de", count: 32) // won't match
         let ollamaRoot = box.root.appendingPathComponent("ollama", isDirectory: true)
         let blobsDir = ollamaRoot.appendingPathComponent("blobs", isDirectory: true)
         try FileManager.default.createDirectory(at: blobsDir, withIntermediateDirectories: true)
