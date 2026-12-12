@@ -20,7 +20,9 @@ if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
 
-echo "==> Code signing (ad-hoc)"
-codesign --force --deep --sign - "$APP"
+echo "==> Code signing (Developer ID + hardened runtime)"
+SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Anoop Kumar Latha (25Q4HQ7URV)}"
+codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+codesign --verify --strict --verbose=2 "$APP"
 
 echo "==> Done: $APP"

@@ -12,3 +12,6 @@ build/
 
 # State / caches (never commit user data)
 *.scan-cache.json
+
+# Release artifacts
+dist/
