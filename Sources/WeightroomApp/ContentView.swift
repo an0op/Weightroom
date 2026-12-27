@@ -174,6 +174,11 @@ struct ContentView: View {
         .sheet(isPresented: $store.showDoctorSheet) {
             DoctorSheet()
         }
+        .sheet(isPresented: $store.showRunSheet) {
+            if let record = store.runRecord {
+                RunSheet(record: record)
+            }
+        }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()
         }
@@ -914,6 +919,14 @@ struct DetailView: View {
                         NSWorkspace.shared.activateFileViewerSelecting([record.rootPath])
                     } label: {
                         Label("Reveal", systemImage: "folder")
+                    }
+                    if !RunPlanner.options(for: record).isEmpty {
+                        Button {
+                            store.runRecord = record
+                            store.showRunSheet = true
+                        } label: {
+                            Label("Run", systemImage: "play")
+                        }
                     }
                     Spacer()
                     Button("Remove…", role: .destructive) {

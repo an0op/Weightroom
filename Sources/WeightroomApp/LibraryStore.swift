@@ -143,6 +143,9 @@ final class LibraryStore {
     var removeUseTrash = false
     /// Drives the removal confirmation sheet.
     var wantsRemovalSheet = false
+    /// Record to run, and whether the run sheet is presented.
+    var runRecord: ModelRecord?
+    var showRunSheet = false
     /// Set while a removal is executing (blocks UI actions).
     private(set) var removing = false
     private(set) var lastReport: RemovalExecutor.Report?
