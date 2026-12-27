@@ -7,6 +7,7 @@ import WeightroomCore
 struct RunSheet: View {
     let record: ModelRecord
     @Environment(\.dismiss) private var dismiss
+    @Environment(LibraryStore.self) private var store
 
     @State private var options: [RunOption]
     @State private var selectedIndex = 0
@@ -52,6 +53,18 @@ struct RunSheet: View {
                     Text("\(option.engine.label) · \(option.mode.label)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                }
+
+                if selectedOption?.engine == .mlxServer {
+                    HStack {
+                        Text("MLX server:").font(.caption).foregroundStyle(.secondary)
+                        TextField("Base URL", text: Binding(
+                            get: { store.mlxServerBaseURL },
+                            set: { store.mlxServerBaseURL = $0 }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 260)
+                    }
                 }
 
                 TextEditor(text: $prompt)
@@ -192,7 +205,8 @@ struct RunSheet: View {
                 guard let model = option.serverModel else {
                     throw OpenAICompatibleError.badResponse("no MLX server model id")
                 }
-                response = try await OpenAICompatibleClient().chat(
+                let baseURL = URL(string: store.mlxServerBaseURL) ?? OpenAICompatibleClient.defaultBaseURL
+                response = try await OpenAICompatibleClient(baseURL: baseURL).chat(
                     model: model,
                     messages: [["role": "user", "content": trimmed]]
                 )

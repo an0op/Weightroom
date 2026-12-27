@@ -189,6 +189,16 @@ struct ContentView: View {
                 ConvertSheet(record: record)
             }
         }
+        .sheet(isPresented: $store.showWorkflowSheet) {
+            if let record = store.workflowRecord {
+                WorkflowSheet(record: record)
+            }
+        }
+        .sheet(isPresented: $store.showHFConvertSheet) {
+            if let record = store.hfConvertRecord {
+                HFConvertSheet(record: record)
+            }
+        }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()
         }
@@ -952,13 +962,30 @@ struct DetailView: View {
                             Label("Convert to Ollama…", systemImage: "arrow.right.circle")
                         }
                     }
-                    if record.assetKind == .imageGeneration, let comfy = ComfyUIDetector.detect() {
+                    if record.format == .safetensors, record.assetKind == .llm,
+                       HFConvertPlanner.isConvertible(record: record) {
                         Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([comfy.modelsRoot])
+                            store.hfConvertRecord = record
+                            store.showHFConvertSheet = true
                         } label: {
-                            Label("ComfyUI models", systemImage: "photo")
+                            Label("Convert to GGUF…", systemImage: "arrow.down.doc")
                         }
-                        .help("Reveal this ComfyUI install's models folder")
+                    }
+                    if record.assetKind == .imageGeneration {
+                        Button {
+                            store.workflowRecord = record
+                            store.showWorkflowSheet = true
+                        } label: {
+                            Label("Run workflow…", systemImage: "play.rectangle.on.rectangle")
+                        }
+                        if let comfy = ComfyUIDetector.detect() {
+                            Button {
+                                NSWorkspace.shared.activateFileViewerSelecting([comfy.modelsRoot])
+                            } label: {
+                                Label("ComfyUI models", systemImage: "photo")
+                            }
+                            .help("Reveal this ComfyUI install's models folder")
+                        }
                     }
                     Spacer()
                     Button("Remove…", role: .destructive) {

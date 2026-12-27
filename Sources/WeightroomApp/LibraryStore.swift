@@ -152,6 +152,12 @@ final class LibraryStore {
     /// Record to convert, and whether the convert sheet is presented.
     var convertRecord: ModelRecord?
     var showConvertSheet = false
+    /// Record to run a workflow with, and whether the sheet is presented.
+    var workflowRecord: ModelRecord?
+    var showWorkflowSheet = false
+    /// Record to HF-convert, and whether the sheet is presented.
+    var hfConvertRecord: ModelRecord?
+    var showHFConvertSheet = false
     /// Set while a removal is executing (blocks UI actions).
     private(set) var removing = false
     private(set) var lastReport: RemovalExecutor.Report?
@@ -657,6 +663,20 @@ final class LibraryStore {
         static let enabled = "quota.alertsEnabled"
         static let maxModelsGB = "quota.maxModelsGB"
         static let minFreeGB = "quota.minFreeGB"
+    }
+
+    private enum MLXServerKeys {
+        static let baseURL = "mlxServer.baseURL"
+    }
+
+    /// Base URL of the local OpenAI-compatible MLX server used to run
+    /// `.mlx` records. Defaults to 127.0.0.1:8000.
+    var mlxServerBaseURL: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: MLXServerKeys.baseURL)
+            return stored?.isEmpty == false ? stored! : "http://127.0.0.1:8000"
+        }
+        set { UserDefaults.standard.set(newValue, forKey: MLXServerKeys.baseURL) }
     }
 
     /// Master switch; turning it on requests notification permission.
