@@ -179,6 +179,11 @@ struct ContentView: View {
                 RunSheet(record: record)
             }
         }
+        .sheet(isPresented: $store.showQuantizeSheet) {
+            if let record = store.quantizeRecord {
+                QuantizeSheet(record: record)
+            }
+        }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()
         }
@@ -926,6 +931,14 @@ struct DetailView: View {
                             store.showRunSheet = true
                         } label: {
                             Label("Run", systemImage: "play")
+                        }
+                    }
+                    if record.format == .gguf, record.assetKind == .llm {
+                        Button {
+                            store.quantizeRecord = record
+                            store.showQuantizeSheet = true
+                        } label: {
+                            Label("Quantize…", systemImage: "arrow.down.circle")
                         }
                     }
                     Spacer()
