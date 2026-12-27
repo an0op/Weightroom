@@ -44,6 +44,45 @@ public enum ModelFormat: String, Codable, Sendable, Hashable, Comparable, CaseIt
     }
 }
 
+/// What kind of AI asset a record is. Classification is heuristic
+/// (tensor keys, architecture, file name, parent folders) and is
+/// deliberately conservative: when nothing matches, `.unknown`.
+public enum AssetKind: String, Codable, Sendable, Hashable, CaseIterable, Comparable {
+    case llm
+    case embedding
+    case speechRecognition
+    case imageGeneration
+    case lora
+    case vae
+    case textEncoder
+    case controlNet
+    case upscaler
+    case audio
+    case vision
+    case unknown
+
+    public static func < (lhs: AssetKind, rhs: AssetKind) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    public var label: String {
+        switch self {
+        case .llm: return "LLM"
+        case .embedding: return "Embedding"
+        case .speechRecognition: return "Speech recognition"
+        case .imageGeneration: return "Image generation"
+        case .lora: return "LoRA"
+        case .vae: return "VAE"
+        case .textEncoder: return "Text encoder"
+        case .controlNet: return "ControlNet"
+        case .upscaler: return "Upscaler"
+        case .audio: return "Audio"
+        case .vision: return "Vision"
+        case .unknown: return "Unknown"
+        }
+    }
+}
+
 /// Health of a model on disk.
 public enum ModelStatus: Codable, Sendable, Hashable {
     case complete

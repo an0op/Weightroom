@@ -409,6 +409,11 @@ public enum FolderSource {
             displayName: fileName,
             publisher: header?.repoURL.flatMap { URL(string: $0)?.host },
             format: .gguf,
+            assetKind: AssetClassifier.classify(.init(
+                architecture: header?.architecture,
+                fileName: resolved.lastPathComponent,
+                pathComponents: AssetClassifier.pathComponents(for: resolved),
+                format: .gguf)),
             quant: quant,
             paramCount: header?.tensorParamCount,
             paramLabel: paramLabel,
@@ -446,6 +451,7 @@ public enum FolderSource {
             source: .folder,
             displayName: fileName,
             format: .unknown,
+            assetKind: .unknown,
             paramLabel: NameNormalizer.paramLabel(fromName: fileName),
             familyKey: NameNormalizer.familyKey(fromName: fileName),
             status: status,
@@ -473,6 +479,10 @@ public enum FolderSource {
             source: .folder,
             displayName: fileName,
             format: .unknown,
+            assetKind: AssetClassifier.classify(.init(
+                fileName: resolved.lastPathComponent,
+                pathComponents: AssetClassifier.pathComponents(for: resolved),
+                format: .unknown)),
             paramLabel: NameNormalizer.paramLabel(fromName: fileName),
             familyKey: NameNormalizer.familyKey(fromName: fileName),
             status: .complete,
@@ -505,6 +515,10 @@ public enum FolderSource {
             source: .folder,
             displayName: baseName,
             format: format,
+            assetKind: AssetClassifier.classify(.init(
+                fileName: base.lastPathComponent,
+                pathComponents: AssetClassifier.pathComponents(for: partial),
+                format: format)),
             paramLabel: NameNormalizer.paramLabel(fromName: baseName),
             familyKey: NameNormalizer.familyKey(fromName: baseName),
             status: .partial(missing: ["download incomplete"]),
@@ -558,6 +572,7 @@ public enum FolderSource {
         var paramCount: Int64?
         var dominantDType: String?
         var metadata: [String: String] = [:]
+        var tensorKeys: [String] = []
         var firstShardError: Error?
         var sawShard = false
         for file in weightFiles where file.pathExtension.lowercased() == "safetensors" {
@@ -566,6 +581,7 @@ public enum FolderSource {
                 let info = try SafetensorsHeader.read(at: file)
                 paramCount = info.paramCount
                 metadata = info.metadata
+                tensorKeys = info.tensorKeys
                 dominantDType = info.dtypes.max { $0.value < $1.value }?.key
                 firstShardError = nil // a later shard parsed fine
                 break
@@ -622,6 +638,12 @@ public enum FolderSource {
             displayName: dirName,
             publisher: nil,
             format: format,
+            assetKind: AssetClassifier.classify(.init(
+                tensorKeys: tensorKeys,
+                architecture: metadata["architectures"] ?? metadata["model_type"],
+                fileName: dirName,
+                pathComponents: AssetClassifier.pathComponents(for: dir),
+                format: format)),
             quant: quant,
             paramCount: paramCount,
             paramLabel: paramLabel,
@@ -712,6 +734,11 @@ public enum FolderSource {
             displayName: displayName,
             publisher: header?.repoURL.flatMap { URL(string: $0)?.host },
             format: .gguf,
+            assetKind: AssetClassifier.classify(.init(
+                architecture: header?.architecture,
+                fileName: first.lastPathComponent,
+                pathComponents: AssetClassifier.pathComponents(for: resolvedFirst),
+                format: .gguf)),
             quant: quant,
             paramCount: header?.tensorParamCount,
             paramLabel: header?.sizeLabel ?? NameNormalizer.paramLabel(fromName: displayName),

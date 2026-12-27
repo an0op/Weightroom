@@ -257,6 +257,28 @@ struct SidebarView: View {
                     }
                 }
 
+                Section("Kind") {
+                    ForEach(AssetKind.allCases.filter { kind in
+                        kind != .unknown && store.records.contains { $0.assetKind == kind }
+                    }, id: \.self) { kind in
+                        Button {
+                            store.showDashboard = false
+                            store.assetKindFilter = (store.assetKindFilter == kind) ? nil : kind
+                        } label: {
+                            HStack {
+                                Text(kind.label)
+                                Spacer()
+                                Text("\(store.records.filter { $0.assetKind == kind }.count)")
+                                    .foregroundStyle(.tertiary)
+                                    .monospacedDigit()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(store.assetKindFilter == kind ? Color.accentColor : .primary)
+                    }
+                }
+
                 if !store.allTags.isEmpty {
                     Section("Tags") {
                         ForEach(store.allTags, id: \.self) { tag in
@@ -673,6 +695,11 @@ struct LibraryTableView: View {
             }
             .width(min: 80, ideal: 105)
 
+            TableColumn("Kind", value: \ModelRecord.assetKind) { record in
+                KindChip(kind: record.assetKind)
+            }
+            .width(min: 80, ideal: 130)
+
             TableColumn("Quant", value: \ModelRecord.quantSortLabel) { record in
                 QuantChip(quant: record.quant)
             }
@@ -936,6 +963,7 @@ struct DetailView: View {
 
             HStack(spacing: 6) {
                 FormatChip(format: record.format)
+                KindChip(kind: record.assetKind)
                 QuantChip(quant: record.quant)
                 if let label = record.paramLabel {
                     Chip(text: label, color: Theme.textSecondary)
@@ -1030,6 +1058,7 @@ struct DetailView: View {
                 .foregroundStyle(Theme.textPrimary)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
                 metaRow("Source", record.source.label)
+                metaRow("Kind", record.assetKind.label)
                 metaRow("Format", record.format.label)
                 if let quant = record.quant?.label { metaRow("Quantization", quant) }
                 if let params = record.paramCount { metaRow("Parameters", "\(params)") }

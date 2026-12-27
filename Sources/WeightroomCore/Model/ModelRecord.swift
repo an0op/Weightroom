@@ -15,6 +15,9 @@ public struct ModelRecord: Identifiable, Codable, Sendable, Hashable {
     public var publisher: String?
 
     public var format: ModelFormat
+    /// Asset kind (LLM, LoRA, VAE, …) classified from headers, names
+    /// and folder layout. Defaults to `.unknown` for legacy records.
+    public var assetKind: AssetKind = .unknown
     public var quant: Quant?
     public var paramCount: Int64?
     /// Human label like "35B-A3B" or "27B", parsed from names when headers are silent.
@@ -50,6 +53,7 @@ public struct ModelRecord: Identifiable, Codable, Sendable, Hashable {
         displayName: String,
         publisher: String? = nil,
         format: ModelFormat,
+        assetKind: AssetKind = .unknown,
         quant: Quant? = nil,
         paramCount: Int64? = nil,
         paramLabel: String? = nil,
@@ -72,6 +76,7 @@ public struct ModelRecord: Identifiable, Codable, Sendable, Hashable {
         self.displayName = displayName
         self.publisher = publisher
         self.format = format
+        self.assetKind = assetKind
         self.quant = quant
         self.paramCount = paramCount
         self.paramLabel = paramLabel

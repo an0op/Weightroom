@@ -7,6 +7,9 @@ public struct SafetensorsHeaderInfo: Sendable {
     public var dtypes: [String: Int]
     /// The `__metadata__` block, if present.
     public var metadata: [String: String]
+    /// Tensor names in header order, capped at `maxTensorKeys`. Used for
+    /// asset-kind classification (LoRA / VAE / diffusion keys, …).
+    public var tensorKeys: [String]
 }
 
 public enum SafetensorsHeaderError: Error {
@@ -15,6 +18,9 @@ public enum SafetensorsHeaderError: Error {
 }
 
 public enum SafetensorsHeader {
+
+    /// Cap on captured tensor names (headers can list tens of thousands).
+    static let maxTensorKeys = 1000
 
     public static func read(at url: URL) throws -> SafetensorsHeaderInfo {
         guard let handle = FileHandle(forReadingAtPath: url.path) else {
@@ -41,7 +47,7 @@ public enum SafetensorsHeader {
             throw SafetensorsHeaderError.badJSON
         }
 
-        var info = SafetensorsHeaderInfo(paramCount: nil, dtypes: [:], metadata: [:])
+        var info = SafetensorsHeaderInfo(paramCount: nil, dtypes: [:], metadata: [:], tensorKeys: [])
         var total: Int64 = 0
 
         for (key, value) in object {
@@ -54,6 +60,9 @@ public enum SafetensorsHeader {
                 continue
             }
             guard let tensor = value as? [String: Any] else { continue }
+            if info.tensorKeys.count < Self.maxTensorKeys {
+                info.tensorKeys.append(key)
+            }
             if let dtype = tensor["dtype"] as? String {
                 info.dtypes[dtype, default: 0] += 1
             }

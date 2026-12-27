@@ -33,6 +33,8 @@ final class LibraryStore {
 
     var searchText = ""
     var sourceFilter: SourceKind?
+    /// Filter by asset kind (LLM, LoRA, VAE, …); nil = all kinds.
+    var assetKindFilter: AssetKind?
     /// Show only models that need attention: partial, broken, or empty.
     var onlyProblems = false
     /// Show only favorited models.
@@ -176,6 +178,7 @@ final class LibraryStore {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         return records.filter { record in
             if let sourceFilter, record.source != sourceFilter { return false }
+            if let assetKindFilter, record.assetKind != assetKindFilter { return false }
             if onlyProblems, record.status.isComplete { return false }
             if onlyFavorites, !userMetadata.isFavorite(record.id) { return false }
             if let tagFilter, !(userMetadata.tags(for: record.id).contains(tagFilter)) { return false }
@@ -191,6 +194,7 @@ final class LibraryStore {
                     record.displayName,
                     record.publisher ?? "",
                     record.format.label,
+                    record.assetKind.label,
                     record.quant?.label ?? "",
                     record.architecture ?? "",
                     record.paramLabel ?? "",

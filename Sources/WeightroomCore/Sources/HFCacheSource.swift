@@ -274,6 +274,7 @@ public struct HFCacheSource {
 
         // --- param count (sum across safetensors shards) ---
         var paramCount: Int64?
+        var firstShardTensorKeys: [String] = []
         if !safetensorsFiles.isEmpty {
             var sum: Int64 = 0
             var anyParsed = false
@@ -281,6 +282,7 @@ public struct HFCacheSource {
                 if let header = try? SafetensorsHeader.read(at: file.finalPath), let count = header.paramCount {
                     sum += count
                     anyParsed = true
+                    if firstShardTensorKeys.isEmpty { firstShardTensorKeys = header.tensorKeys }
                 }
             }
             if anyParsed && sum > 0 { paramCount = sum }
@@ -355,6 +357,11 @@ public struct HFCacheSource {
                     displayName: baseName,
                     publisher: publisher,
                     format: .gguf,
+                    assetKind: AssetClassifier.classify(.init(
+                        architecture: header?.architecture,
+                        fileName: firstFileName,
+                        pathComponents: AssetClassifier.pathComponents(for: first.finalPath),
+                        format: .gguf)),
                     quant: groupQuant,
                     paramCount: header?.tensorParamCount,
                     paramLabel: header?.sizeLabel ?? NameNormalizer.paramLabel(fromName: baseName),
@@ -405,6 +412,11 @@ public struct HFCacheSource {
                     displayName: fileName,
                     publisher: publisher,
                     format: .gguf,
+                    assetKind: AssetClassifier.classify(.init(
+                        architecture: header?.architecture,
+                        fileName: fileName,
+                        pathComponents: AssetClassifier.pathComponents(for: file.finalPath),
+                        format: .gguf)),
                     quant: fileQuant,
                     paramCount: header?.tensorParamCount,
                     paramLabel: header?.sizeLabel ?? NameNormalizer.paramLabel(fromName: fileName),
@@ -442,6 +454,12 @@ public struct HFCacheSource {
             displayName: repoID,
             publisher: publisher,
             format: format,
+            assetKind: AssetClassifier.classify(.init(
+                tensorKeys: firstShardTensorKeys,
+                architecture: architecture,
+                fileName: repoID,
+                pathComponents: AssetClassifier.pathComponents(for: rootPath),
+                format: format)),
             quant: quant,
             paramCount: paramCount,
             paramLabel: NameNormalizer.paramLabel(fromName: repoID),

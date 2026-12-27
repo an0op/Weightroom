@@ -132,6 +132,12 @@ public struct OllamaSource {
                 displayName: item.modelID,
                 publisher: item.namespace == "library" ? nil : item.namespace,
                 format: format,
+                assetKind: AssetClassifier.classify(.init(
+                    architecture: architecture,
+                    fileName: item.modelID,
+                    ollamaCapabilities: config.capabilities,
+                    ollamaFamilies: config.families,
+                    format: format)),
                 quant: quant,
                 paramCount: ggufHeader?.tensorParamCount,
                 paramLabel: ggufHeader?.sizeLabel ?? NameNormalizer.paramLabel(fromName: "\(item.name)-\(item.tag)"),

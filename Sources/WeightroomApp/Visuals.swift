@@ -313,6 +313,13 @@ struct QuantChip: View {
     }
 }
 
+struct KindChip: View {
+    let kind: AssetKind
+    var body: some View {
+        Chip(text: kind.label, color: Theme.textSecondary)
+    }
+}
+
 /// Status indicator: tinted dot + label.
 struct StatusPill: View {
     let status: ModelStatus
