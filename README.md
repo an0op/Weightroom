@@ -4,7 +4,7 @@
 
 See every model you have — Ollama, Hugging Face cache, and local folders — with accurate disk accounting, and download, organize, and clean them up from one place.
 
-![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-98%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue) ![Swift 6](https://img.shields.io/badge/Swift-6-orange) ![Tests](https://img.shields.io/badge/tests-169%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green)
 
 ## Install
 
