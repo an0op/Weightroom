@@ -149,6 +149,9 @@ final class LibraryStore {
     /// Record to quantize, and whether the quantize sheet is presented.
     var quantizeRecord: ModelRecord?
     var showQuantizeSheet = false
+    /// Record to convert, and whether the convert sheet is presented.
+    var convertRecord: ModelRecord?
+    var showConvertSheet = false
     /// Set while a removal is executing (blocks UI actions).
     private(set) var removing = false
     private(set) var lastReport: RemovalExecutor.Report?

@@ -184,6 +184,11 @@ struct ContentView: View {
                 QuantizeSheet(record: record)
             }
         }
+        .sheet(isPresented: $store.showConvertSheet) {
+            if let record = store.convertRecord {
+                ConvertSheet(record: record)
+            }
+        }
         .sheet(isPresented: $store.wantsRemovalSheet) {
             RemovalSheet()
         }
@@ -939,6 +944,12 @@ struct DetailView: View {
                             store.showQuantizeSheet = true
                         } label: {
                             Label("Quantize…", systemImage: "arrow.down.circle")
+                        }
+                        Button {
+                            store.convertRecord = record
+                            store.showConvertSheet = true
+                        } label: {
+                            Label("Convert to Ollama…", systemImage: "arrow.right.circle")
                         }
                     }
                     Spacer()
