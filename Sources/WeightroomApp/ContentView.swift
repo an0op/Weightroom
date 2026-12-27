@@ -952,6 +952,14 @@ struct DetailView: View {
                             Label("Convert to Ollama…", systemImage: "arrow.right.circle")
                         }
                     }
+                    if record.assetKind == .imageGeneration, let comfy = ComfyUIDetector.detect() {
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([comfy.modelsRoot])
+                        } label: {
+                            Label("ComfyUI models", systemImage: "photo")
+                        }
+                        .help("Reveal this ComfyUI install's models folder")
+                    }
                     Spacer()
                     Button("Remove…", role: .destructive) {
                         store.beginRemoval(of: record)
