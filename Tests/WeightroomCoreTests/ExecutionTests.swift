@@ -60,6 +60,35 @@ func fileRef(path: String, allocated: Int64 = 100) -> FileRef {
     #expect(RunPlanner.unavailabilityReason(for: st)?.contains("conversion") == true)
 }
 
+@Test func runPlannerMLXRecordUsesServer() {
+    let record = makeRecord(
+        source: .hfCache, format: .mlx, assetKind: .llm,
+        displayName: "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit"
+    )
+    let options = RunPlanner.options(for: record)
+    #expect(options == [RunOption(engine: .mlxServer, mode: .chat,
+                                  serverModel: "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit")])
+    // A folder MLX dir (no repo-style id) gets no run option.
+    let folderRecord = makeRecord(source: .folder, format: .mlx, assetKind: .llm, displayName: "my-mlx-dir")
+    #expect(RunPlanner.options(for: folderRecord).isEmpty)
+}
+
+@Test func openAICompatibleClientParsing() throws {
+    let body = OpenAICompatibleClient.chatBody(model: "mlx-community/X", messages: [["role": "user", "content": "Hi"]])
+    #expect(body["model"] as? String == "mlx-community/X")
+    #expect(body["stream"] as? Bool == false)
+
+    let withContent = Data(#"{"choices":[{"message":{"role":"assistant","content":"Hello!"}}]}"#.utf8)
+    #expect(try OpenAICompatibleClient.parseChatResponse(withContent) == "Hello!")
+
+    // Reasoning model: content null, reasoning_content present.
+    let reasoningOnly = Data(#"{"choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"Thinking…"}}]}"#.utf8)
+    #expect(try OpenAICompatibleClient.parseChatResponse(reasoningOnly) == "Thinking…")
+
+    let models = Data(#"{"data":[{"id":"mlx-community/X"},{"id":"other/Y"}]}"#.utf8)
+    #expect(try OpenAICompatibleClient.parseModelIDs(models) == ["mlx-community/X", "other/Y"])
+}
+
 @Test func ollamaClientPureBodiesAndParsing() throws {
     let chat = OllamaClient.chatBody(model: "qwen3:8b", messages: [["role": "user", "content": "Hi"]])
     #expect(chat["model"] as? String == "qwen3:8b")

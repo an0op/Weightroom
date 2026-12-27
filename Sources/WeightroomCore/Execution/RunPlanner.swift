@@ -4,11 +4,14 @@ import Foundation
 public enum RunEngine: String, Codable, Sendable, Hashable, CaseIterable {
     case ollama
     case llamaCpp
+    /// A local OpenAI-compatible MLX server (default 127.0.0.1:8000).
+    case mlxServer
 
     public var label: String {
         switch self {
         case .ollama: return "Ollama"
         case .llamaCpp: return "llama.cpp"
+        case .mlxServer: return "MLX server"
         }
     }
 }
@@ -21,12 +24,15 @@ public struct RunOption: Sendable, Hashable {
     public let ggufFile: URL?
     /// The Ollama model name (nil for non-Ollama records).
     public let ollamaModel: String?
+    /// The OpenAI-compatible model id (for the MLX server).
+    public let serverModel: String?
 
-    public init(engine: RunEngine, mode: RunMode, ggufFile: URL? = nil, ollamaModel: String? = nil) {
+    public init(engine: RunEngine, mode: RunMode, ggufFile: URL? = nil, ollamaModel: String? = nil, serverModel: String? = nil) {
         self.engine = engine
         self.mode = mode
         self.ggufFile = ggufFile
         self.ollamaModel = ollamaModel
+        self.serverModel = serverModel
     }
 }
 
@@ -75,6 +81,13 @@ public enum RunPlanner {
             }
         }
 
+        // MLX records run through a local OpenAI-compatible MLX server
+        // when the record's display name is a repo-style id the server
+        // can address (e.g. "mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit").
+        if record.assetKind == .llm, record.format == .mlx, record.displayName.contains("/") {
+            result.append(RunOption(engine: .mlxServer, mode: .chat, serverModel: record.displayName))
+        }
+
         return result
     }
 
@@ -89,6 +102,9 @@ public enum RunPlanner {
         case .audio:
             return "Audio models aren't runnable yet."
         case .llm, .embedding:
+            if record.format == .mlx {
+                return "Needs a local MLX server serving this model by its repo id."
+            }
             return "This format needs conversion to GGUF before it can run."
         case .unknown:
             return "This asset's kind couldn't be determined."

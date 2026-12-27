@@ -188,6 +188,16 @@ struct RunSheet: View {
                 response = try await manager!.chat(messages: [["role": "user", "content": trimmed]])
             case (.llamaCpp, .embeddings):
                 response = "llama.cpp embeddings are not supported in this build."
+            case (.mlxServer, .chat):
+                guard let model = option.serverModel else {
+                    throw OpenAICompatibleError.badResponse("no MLX server model id")
+                }
+                response = try await OpenAICompatibleClient().chat(
+                    model: model,
+                    messages: [["role": "user", "content": trimmed]]
+                )
+            case (.mlxServer, .embeddings):
+                response = "MLX server embeddings are not supported in this build."
             }
         } catch {
             errorMessage = error.localizedDescription
